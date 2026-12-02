@@ -11,6 +11,7 @@ import { ConfidentialClientApplication } from "@azure/msal-node";
 import dotenv from "dotenv";
 import type { Request, Response, NextFunction } from "express";
 import { Admin } from "./models/admin.js";
+import { DEFAULT_SKINS, skinLabel } from "./constants/skins.js";
 import crypto from "crypto";
 
 await attemptDatabaseConnection();
@@ -163,6 +164,15 @@ app.get("/redirect", async (_req, res) => {
 });
 
 app.use("/ducks", duckRouter);
+
+app.get("/api/skins", checkUser, checkAdmin, (_req, res) => {
+  res.status(200).json(
+    DEFAULT_SKINS.map((id) => ({
+      id,
+      label: skinLabel(id),
+    })),
+  );
+});
 
 app.get("/docs.json", (_req, res) => {
   res.status(200).json(openApiSpec);

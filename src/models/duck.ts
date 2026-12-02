@@ -1,5 +1,11 @@
 import { model, Schema } from "mongoose";
-import type { duckParts, duckStats, duckInfo } from "../interfaces/duckInfo.js";
+import type {
+  duckParts,
+  duckStats,
+  duckInfo,
+  duckNotes,
+} from "../interfaces/duckInfo.js";
+import { defaultSkinMap } from "../constants/skins.js";
 
 const COLORS = [
   "red",
@@ -27,6 +33,18 @@ const duckStats: Schema<duckStats> = new Schema({
   kindness: { type: Number, required: true, default: 1 },
 });
 
+const duckNotes: Schema<duckNotes> = new Schema(
+  {
+    skins: {
+      type: Map,
+      of: Boolean,
+      required: true,
+      default: () => defaultSkinMap(),
+    },
+  },
+  { _id: false },
+);
+
 const duckInfo: Schema<duckInfo> = new Schema({
   name: { type: String, required: true },
   assembler: { type: String, required: true },
@@ -37,6 +55,11 @@ const duckInfo: Schema<duckInfo> = new Schema({
   date: { type: Date, required: true },
   approved: { type: Boolean, required: true, default: false },
   stats: { type: duckStats, required: true },
+  notes: {
+    type: duckNotes,
+    required: true,
+    default: () => ({ skins: defaultSkinMap() }),
+  },
 });
 
 export const Duck = model<duckInfo>("Duck", duckInfo);

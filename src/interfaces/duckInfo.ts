@@ -8,6 +8,11 @@ interface duckInfo {
   date: Date;
   approved: boolean;
   stats: duckStats;
+  notes: duckNotes;
+}
+
+interface duckNotes {
+  skins: Record<string, boolean>;
 }
 
 interface duckStats {
@@ -28,4 +33,10 @@ interface duckParts {
   rearRight: duckColor;
 }
 
-export { type duckInfo, type duckStats, type duckParts, type duckColor };
+export {
+  type duckInfo,
+  type duckStats,
+  type duckParts,
+  type duckColor,
+  type duckNotes,
+};

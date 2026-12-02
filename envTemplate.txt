@@ -1,4 +1,6 @@
 MONGO_CONNECTION_URI=
+# prod = production data, dev = staging data. Required.
+DB_NAME=
 CLIENT_ID=
 TENANT_ID=
 SECRET_VALUE=

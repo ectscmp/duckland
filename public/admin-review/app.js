@@ -1,343 +1,659 @@
 import { createDuckPreview } from "/shared/duckPreview.js";
+import { mountDuckThumbnail } from "/shared/duckGallery.js";
+import { renderPager } from "/shared/pager.js";
 
-const display = document.getElementById("pending-list");
-const dropDown = document.getElementById("duck-selection");
-const refreshBtn = document.getElementById("refresh");
-const previewHandles = new Set();
+const COLORS = ["red", "yellow", "green", "blue", "brown", "purple", "pink"];
+const COLOR_FIELDS = [
+  ["head", "Head"],
+  ["frontLeft", "Front Left"],
+  ["frontRight", "Front Right"],
+  ["rearLeft", "Rear Left"],
+  ["rearRight", "Rear Right"],
+];
 
-function checkDerpy(duck) {
-  if (duck.derpy) {
-    return "checked";
+const searchInput = document.getElementById("search");
+const approvedFilter = document.getElementById("approved-filter");
+const pageSizeSelect = document.getElementById("page-size");
+const refreshButton = document.getElementById("refresh");
+const grid = document.getElementById("duck-grid");
+const pager = document.getElementById("pager");
+const statusEl = document.getElementById("admin-status");
+
+const editOverlay = document.getElementById("edit-overlay");
+const editTitle = document.getElementById("edit-title");
+const editBody = document.getElementById("edit-body");
+const editClose = document.getElementById("edit-close");
+
+const deleteOverlay = document.getElementById("delete-overlay");
+const deleteName = document.getElementById("delete-name");
+const deleteYes = document.getElementById("delete-yes");
+const deleteNo = document.getElementById("delete-no");
+
+const state = {
+  page: 1,
+  limit: 20,
+  q: "",
+  approved: "true",
+};
+
+let catalogue = [
+  { id: "luffy_hat", label: "Luffy Hat" },
+  { id: "darth_vader", label: "Darth Vader" },
+  { id: "santa_hat", label: "Santa Hat" },
+];
+let thumbnailHandles = [];
+let previewHandle = null;
+let editorToken = 0;
+let pendingDelete = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
   }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
 }
 
-function chooseDefualtColor(selected_color) {
-  const color_list = [
-    "red",
-    "yellow",
-    "green",
-    "blue",
-    "brown",
-    "purple",
-    "pink",
-  ];
-  let options = "";
-  color_list.forEach((color) => {
-    if (color.toLowerCase() == selected_color.toLowerCase()) {
-      options += `<option value="${color.toLowerCase()}" selected>${color.charAt(0).toUpperCase() + color.slice(1)}</option> `;
-    } else {
-      options += `<option value="${color.toLowerCase()}">${color.charAt(0).toUpperCase() + color.slice(1)}</option> `;
-    }
-  });
-  return options;
+function labelled(text, control) {
+  const label = el("label");
+  label.append(document.createTextNode(text), control);
+  return label;
+}
+
+function debounce(fn, delay) {
+  let timer = 0;
+  return (...args) => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => fn(...args), delay);
+  };
+}
+
+function labelFor(id) {
+  const known = catalogue.find((skin) => skin.id === id);
+  if (known) {
+    return known.label;
+  }
+  return id
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 function formatDate(isoString) {
   const date = new Date(isoString);
-
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toISOString().slice(0, 10);
 }
 
-function renderDuck(duck) {
-  let template = `<form id="duck-form">
-          <div class="grid-2">
-            <label>
-              Duck name
-              <input name="name" value="${duck.name}" required />
-            </label>
-            <label>
-              Assembler
-              <input name="assembler" value="${duck.assembler}" required />
-            </label>
-          </div>
-
-          <label>
-            Adjectives (comma separated)
-            <input
-              name="adjectives"
-              value="${duck.adjectives}"
-              required
-            />
-          </label>
-
-          <label>
-            Bio
-            <textarea name="bio" required>${duck.bio}</textarea>
-          </label>
-
-          <fieldset>
-            <legend>Duck Parts Colors</legend>
-            <div class="grid-2 duck-colors">
-              <label>
-                Head
-                <select name="head" required>
-                  ${chooseDefualtColor(duck.body.head)}
-                </select>
-              </label>
-
-              <label>
-                Front Left
-                <select name="frontLeft" required>
-                  ${chooseDefualtColor(duck.body.frontLeft)}
-                </select>
-              </label>
-
-              <label>
-                Front Right
-                <select name="frontRight" required>
-                  ${chooseDefualtColor(duck.body.frontRight)}
-                </select>
-              </label>
-
-              <label>
-                Rear Left
-                <select name="rearLeft" required>
-                  ${chooseDefualtColor(duck.body.rearLeft)}>
-                </select>
-              </label>
-
-              <label>
-                Rear Right
-                <select name="rearRight" required>
-                  ${chooseDefualtColor(duck.body.rearRight)}
-                </select>
-              </label>
-            </div>
-          </fieldset>
-
-          <label class="inline-check">
-            <input type="checkbox" name="derpy" ${checkDerpy(duck)}/>
-            Derpy
-          </label>
-
-          <section class="preview-shell" aria-label="Duck preview">
-            <h2>3D Preview</h2>
-            <p class="muted" style="margin-top: 0">
-              Updates as you change duck colors.
-            </p>
-            <div
-              id="duck-preview"
-              class="duck-preview"
-              role="img"
-              aria-label="Spinning 3D duck preview"
-            ></div>
-          </section>
-
-          <label>
-            Date
-            <input type="date" name="date" value="${formatDate(duck.date)}" required />
-          </label>
-
-          <div class="grid-2">
-            <label
-              >Strength
-              <input type="number" name="strength" min="1" value="${duck.stats.strength}" required
-            /></label>
-            <label
-              >Health
-              <input type="number" name="health" min="1" value="${duck.stats.health}" required
-            /></label>
-            <label
-              >Focus
-              <input type="number" name="focus" min="1" value="${duck.stats.focus}" required
-            /></label>
-            <label
-              >Intelligence
-              <input
-                type="number"
-                name="intelligence"
-                min="1"
-                value="${duck.stats.intelligence}"
-                required
-            /></label>
-          </div>
-
-          <label>
-            Kindness
-            <input type="number" name="kindness" min="1" value="${duck.stats.kindness}" required />
-          </label>
-
-          <div class="actions">
-            <button type="submit" value="update">Update</button>
-            <button type="submit" style="background-color: red" value="delete">Delete</button>
-          </div>
-
-          <small id="form-status" class="muted"></small>
-        </form>`;
-
-  return template;
+function setStatus(text, kind = "muted") {
+  statusEl.className = kind;
+  statusEl.textContent = text;
 }
 
-function createSelect(ducks) {
-  ducks.forEach((duck) => {
-    const opt = document.createElement("option");
-    opt.value = duck.name;
-    opt.innerHTML = duck.name;
-    dropDown.append(opt);
-  });
+function setEditorStatus(form, text, kind = "muted") {
+  const node = form.querySelector("#form-status");
+  if (!node) {
+    return;
+  }
+  node.className = kind;
+  node.textContent = text;
 }
 
-async function loadPending() {
-  previewHandles.forEach((handle) => handle.dispose());
-  previewHandles.clear();
-
-  display.innerHTML = "";
-  dropDown.innerHTML = "";
-
+async function loadCatalogue() {
   try {
-    const response = await fetch("/ducks");
+    const response = await fetch("/api/skins");
     if (!response.ok) {
-      throw new Error("Could not load requests.");
+      return;
     }
-
-    const ducks = await response.json();
-    console.log(ducks);
-    const pending = ducks.filter((duck) => duck.approved);
-    //console.log(pending);
-    createSelect(pending);
-
-    if (!pending.length) {
-      display.innerHTML = `<div class="card"><p class="muted">Ducks cannot be loaded.</p></div>`;
-    } else {
-      dropDown.addEventListener("change", function () {
-        display.innerHTML = "";
-        const value = this.value;
-        const results = pending.filter((duck) => duck.name == value);
-        results.forEach((duck) => {
-          display.innerHTML = renderDuck(duck);
-          const preview = document.getElementById("duck-preview");
-
-          const form = document.querySelector("#duck-form");
-          form.addEventListener("submit", async (event) => {
-            event.preventDefault();
-            const statusText = document.querySelector("#form-status");
-            statusText.className = "muted";
-            statusText.textContent = "Submitting...";
-
-            const data = new FormData(form);
-            const action = event.submitter.value;
-            console.log(action);
-
-            if (action == "update") {
-              const adjectivesRaw = String(data.get("adjectives") || "");
-              const payload = {
-                name: String(data.get("name") || "").trim(),
-                assembler: String(data.get("assembler") || "").trim(),
-                adjectives: adjectivesRaw
-                  .split(",")
-                  .map((entry) => entry.trim())
-                  .filter(Boolean),
-                body: {
-                  // ...readBodyColors(data) - changed because we need base color strings
-                  // this solution is pretty bad but it gets the job done for now
-                  head: String(data.get("head") || "#f0d35f"),
-                  frontLeft: String(data.get("frontLeft") || "#e9bc4f"),
-                  frontRight: String(data.get("frontRight") || "#d88f3d"),
-                  rearLeft: String(data.get("rearLeft") || "#9f6f2b"),
-                  rearRight: String(data.get("rearRight") || "#6f4b1f"),
-                },
-                derpy: data.get("derpy") === "on",
-                bio: String(data.get("bio") || "").trim(),
-                date: new Date(data.get("date") || ""),
-                approved: true,
-                stats: {
-                  strength: Number(data.get("strength") || 1),
-                  health: Number(data.get("health") || 1),
-                  focus: Number(data.get("focus") || 1),
-                  intelligence: Number(data.get("intelligence") || 1),
-                  kindness: Number(data.get("kindness") || 1),
-                },
-              };
-
-              try {
-                const response = await fetch(`/ducks/${duck._id}`, {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(payload),
-                });
-
-                if (!response.ok) {
-                  throw new Error("Request failed.");
-                }
-
-                statusText.className = "ok";
-                statusText.textContent = "Patch Made!";
-              } catch (error) {
-                statusText.className = "error";
-                statusText.textContent =
-                  "Could not submit request. Check fields and try again.";
-              }
-            } else if (action == "delete") {
-              const overlay = document.querySelector("#overlay");
-              const yes_button = document.querySelector("#yes-overlay");
-              const no_button = document.querySelector("#no-overlay");
-              overlay.classList.remove("hidden");
-
-              yes_button.addEventListener("click", () => {
-                try {
-                  const response = fetch(`/ducks/${duck._id}`, {
-                    method: "DELETE",
-                    headers: { "Content-Type": "application/json" },
-                  });
-
-                  if (response.error) {
-                    throw new Error("Request failed.");
-                  }
-
-                  statusText.className = "ok";
-                  statusText.textContent = "Patch Made!";
-                } catch (error) {
-                  statusText.className = "error";
-                  statusText.textContent =
-                    "Could not submit request. Check fields and try again.";
-                }
-                overlay.classList.add("hidden");
-                loadPending();
-              });
-
-              no_button.addEventListener("click", () => {
-                overlay.classList.add("hidden");
-              });
-            }
-          });
-
-          createDuckPreview(preview, {
-            colors: duck.body || {},
-            derpy: Boolean(duck.derpy),
-          })
-            .then((handle) => {
-              previewHandles.add(handle);
-              const colorSelects = document.querySelectorAll(
-                "duck.colors label select",
-              );
-              console.l;
-              colorSelects.forEach((select) => {
-                select.addEventListener("change", () => {
-                  handle.updateColors({
-                    head: String(data.get("head")),
-                    frontLeft: String(data.get("frontLeft")),
-                    frontRight: String(data.get("frontRight")),
-                    rearLeft: String(data.get("rearLeft")),
-                    rearRight: String(data.get("rearRight")),
-                  });
-                });
-              });
-            })
-            .catch(() => {
-              preview.textContent = "3D preview unavailable.";
-              preview.classList.add("muted");
-            });
-        });
-      });
+    const skins = await response.json();
+    if (Array.isArray(skins) && skins.length > 0) {
+      catalogue = skins;
     }
   } catch (error) {
-    display.innerHTML = "";
+    // Keep the built-in fallback list.
   }
 }
 
-refreshBtn.addEventListener("click", loadPending);
-loadPending();
+function disposeThumbnails() {
+  for (const handle of thumbnailHandles) {
+    handle.dispose();
+  }
+  thumbnailHandles = [];
+}
+
+function activeSkinIds(duck) {
+  return Object.entries(duck.notes?.skins || {})
+    .filter(([, enabled]) => enabled)
+    .map(([id]) => id);
+}
+
+function renderCard(duck) {
+  const card = el("article", "card duck-card");
+  card.tabIndex = 0;
+  card.setAttribute("role", "button");
+  card.setAttribute("aria-label", `Edit ${duck.name}`);
+
+  const thumb = el("div", "duck-thumb");
+  thumbnailHandles.push(mountDuckThumbnail(thumb, duck));
+
+  const title = el("h3", "", duck.name);
+  const assembler = el("p", "muted", `by ${duck.assembler}`);
+
+  const badge = el(
+    "span",
+    `badge ${duck.approved ? "approved" : "pending"}`,
+    duck.approved ? "Approved" : "Pending",
+  );
+
+  const date = el(
+    "p",
+    "statline",
+    `Added ${formatDate(duck.date) || "unknown"}`,
+  );
+
+  const skins = activeSkinIds(duck);
+  const chips = el("div", "chips");
+  if (skins.length === 0) {
+    chips.append(el("span", "muted", "No skins"));
+  } else {
+    for (const id of skins) {
+      chips.append(el("span", "chip", labelFor(id)));
+    }
+  }
+
+  const actions = el("div", "actions");
+  const editButton = el("button", "secondary", "Edit");
+  editButton.type = "button";
+  actions.append(editButton);
+
+  const open = () => openEditor(duck);
+  card.addEventListener("click", open);
+  card.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      open();
+    }
+  });
+  editButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    open();
+  });
+
+  card.append(thumb, title, assembler, badge, date, chips, actions);
+  return card;
+}
+
+async function loadDucks() {
+  disposeThumbnails();
+  grid.replaceChildren();
+  setStatus("Loading...");
+
+  const params = new URLSearchParams({
+    q: state.q,
+    page: String(state.page),
+    limit: String(state.limit),
+    approved: state.approved,
+  });
+
+  try {
+    const response = await fetch(`/ducks/search?${params.toString()}`);
+    if (!response.ok) {
+      throw new Error("Could not load ducks.");
+    }
+
+    const result = await response.json();
+    state.page = result.page;
+
+    if (!Array.isArray(result.data) || result.data.length === 0) {
+      grid.append(
+        el("div", "card empty-card", "No ducks match the current filters."),
+      );
+    } else {
+      for (const duck of result.data) {
+        grid.append(renderCard(duck));
+      }
+    }
+
+    renderPager(pager, result, (page) => {
+      state.page = page;
+      loadDucks();
+    });
+
+    setStatus(`${result.total} duck(s) found.`, "ok");
+  } catch (error) {
+    grid.replaceChildren();
+    pager.replaceChildren();
+    setStatus(
+      "Could not load ducks. Sign in as an admin and try again.",
+      "error",
+    );
+  }
+}
+
+function buildColorSelect(name, value) {
+  const select = el("select");
+  select.name = name;
+  select.required = true;
+
+  const current = String(value || "").toLowerCase();
+
+  for (const color of COLORS) {
+    const option = document.createElement("option");
+    option.value = color;
+    option.textContent = color.charAt(0).toUpperCase() + color.slice(1);
+    if (color === current) {
+      option.selected = true;
+    }
+    select.append(option);
+  }
+
+  return select;
+}
+
+function buildNumberInput(name, value) {
+  const input = document.createElement("input");
+  input.type = "number";
+  input.name = name;
+  input.min = "1";
+  input.required = true;
+  input.value = String(value ?? 1);
+  return input;
+}
+
+function addSkinRow(list, id, checked) {
+  const row = el("label", "skin-row");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.dataset.skinId = id;
+  input.checked = Boolean(checked);
+
+  row.append(input, el("span", "", labelFor(id)));
+  list.append(row);
+
+  return input;
+}
+
+function readColors(form) {
+  const colors = {};
+  for (const [name] of COLOR_FIELDS) {
+    const field = form.elements.namedItem(name);
+    colors[name] = field && "value" in field ? field.value : "";
+  }
+  return colors;
+}
+
+function readSkins(form) {
+  const skins = {};
+  for (const input of form.querySelectorAll("input[data-skin-id]")) {
+    skins[input.dataset.skinId] = input.checked;
+  }
+  return skins;
+}
+
+function readDerpy(form) {
+  const input = form.querySelector('input[name="derpy"]');
+  return Boolean(input?.checked);
+}
+
+async function openEditor(duck) {
+  const token = ++editorToken;
+
+  editTitle.textContent = `Edit ${duck.name}`;
+  editBody.replaceChildren();
+  editOverlay.classList.remove("hidden");
+
+  if (previewHandle) {
+    previewHandle.dispose();
+    previewHandle = null;
+  }
+
+  const form = el("form");
+  form.id = "duck-form";
+  form.noValidate = false;
+
+  const nameInput = document.createElement("input");
+  nameInput.name = "name";
+  nameInput.required = true;
+  nameInput.value = duck.name ?? "";
+
+  const assemblerInput = document.createElement("input");
+  assemblerInput.name = "assembler";
+  assemblerInput.required = true;
+  assemblerInput.value = duck.assembler ?? "";
+
+  const topGrid = el("div", "grid-2");
+  topGrid.append(
+    labelled("Duck name", nameInput),
+    labelled("Assembler", assemblerInput),
+  );
+
+  const adjectivesInput = document.createElement("input");
+  adjectivesInput.name = "adjectives";
+  adjectivesInput.required = true;
+  adjectivesInput.value = (duck.adjectives || []).join(", ");
+
+  const bioInput = document.createElement("textarea");
+  bioInput.name = "bio";
+  bioInput.required = true;
+  bioInput.value = duck.bio ?? "";
+
+  const colorsFieldset = document.createElement("fieldset");
+  colorsFieldset.append(el("legend", "", "Duck Parts Colors"));
+  const colorsGrid = el("div", "grid-2 duck-colors");
+  for (const [name, label] of COLOR_FIELDS) {
+    colorsGrid.append(
+      labelled(label, buildColorSelect(name, duck.body?.[name])),
+    );
+  }
+  colorsFieldset.append(colorsGrid);
+
+  const derpyRow = el("label", "inline-check");
+  const derpyInput = document.createElement("input");
+  derpyInput.type = "checkbox";
+  derpyInput.name = "derpy";
+  derpyInput.checked = Boolean(duck.derpy);
+  derpyRow.append(derpyInput, document.createTextNode("Derpy"));
+
+  const previewShell = el("section", "preview-shell");
+  previewShell.setAttribute("aria-label", "Duck preview");
+  previewShell.append(
+    el("h2", "", "3D Preview"),
+    el(
+      "p",
+      "muted",
+      "Updates as you change colors, derpy mode, or skins.",
+    ),
+  );
+  const previewEl = el("div", "duck-preview");
+  previewEl.setAttribute("role", "img");
+  previewEl.setAttribute("aria-label", "Spinning 3D duck preview");
+  previewShell.append(previewEl);
+
+  const dateInput = document.createElement("input");
+  dateInput.type = "date";
+  dateInput.name = "date";
+  dateInput.required = true;
+  dateInput.value = formatDate(duck.date);
+
+  const statsGrid = el("div", "grid-2");
+  statsGrid.append(
+    labelled("Strength", buildNumberInput("strength", duck.stats?.strength)),
+    labelled("Health", buildNumberInput("health", duck.stats?.health)),
+    labelled("Focus", buildNumberInput("focus", duck.stats?.focus)),
+    labelled(
+      "Intelligence",
+      buildNumberInput("intelligence", duck.stats?.intelligence),
+    ),
+  );
+
+  const kindnessInput = buildNumberInput("kindness", duck.stats?.kindness);
+
+  const skinsFieldset = document.createElement("fieldset");
+  skinsFieldset.append(el("legend", "", "Skins"));
+  skinsFieldset.append(
+    el(
+      "p",
+      "muted",
+      "Toggle existing skins, or add a new skin id for this duck.",
+    ),
+  );
+
+  const skinsList = el("div", "skins-list");
+  const knownIds = new Set();
+
+  for (const skin of catalogue) {
+    knownIds.add(skin.id);
+    addSkinRow(skinsList, skin.id, duck.notes?.skins?.[skin.id]);
+  }
+  for (const id of Object.keys(duck.notes?.skins || {})) {
+    if (!knownIds.has(id)) {
+      addSkinRow(skinsList, id, duck.notes?.skins?.[id]);
+    }
+  }
+  skinsFieldset.append(skinsList);
+
+  const skinAddRow = el("div", "skin-add");
+  const newSkinInput = document.createElement("input");
+  newSkinInput.id = "new-skin";
+  newSkinInput.placeholder = "new_skin_id";
+  newSkinInput.setAttribute("aria-label", "New skin id");
+  const addSkinButton = el("button", "secondary", "Add skin");
+  addSkinButton.type = "button";
+  skinAddRow.append(
+    labelled("New skin id", newSkinInput),
+    addSkinButton,
+  );
+  skinsFieldset.append(skinAddRow);
+
+  const actions = el("div", "actions");
+  const saveButton = el("button", "", "Save");
+  saveButton.type = "submit";
+  const deleteButton = el("button", "danger", "Delete");
+  deleteButton.type = "button";
+  actions.append(saveButton, deleteButton);
+
+  const formStatus = el("small", "muted");
+  formStatus.id = "form-status";
+
+  form.append(
+    topGrid,
+    labelled("Adjectives (comma separated)", adjectivesInput),
+    labelled("Bio", bioInput),
+    colorsFieldset,
+    derpyRow,
+    previewShell,
+    labelled("Date", dateInput),
+    statsGrid,
+    labelled("Kindness", kindnessInput),
+    skinsFieldset,
+    actions,
+    formStatus,
+  );
+
+  editBody.append(form);
+
+  let localPreview = null;
+
+  const syncPreview = () => {
+    localPreview?.updateColors(readColors(form));
+    localPreview?.updateDerpy(readDerpy(form));
+    localPreview?.updateSkins(readSkins(form));
+  };
+
+  for (const select of form.querySelectorAll(".duck-colors select")) {
+    select.addEventListener("change", syncPreview);
+  }
+  derpyInput.addEventListener("change", syncPreview);
+  skinsList.addEventListener("change", syncPreview);
+
+  addSkinButton.addEventListener("click", () => {
+    const id = newSkinInput.value.trim().toLowerCase();
+    if (!/^[a-z0-9_]{1,40}$/.test(id)) {
+      setEditorStatus(
+        form,
+        "Skin ids must be lowercase letters, numbers, or underscores (max 40).",
+        "error",
+      );
+      return;
+    }
+
+    const existing = Array.from(
+      form.querySelectorAll("input[data-skin-id]"),
+    ).find((input) => input.dataset.skinId === id);
+
+    if (existing) {
+      existing.checked = true;
+    } else {
+      addSkinRow(skinsList, id, true);
+    }
+
+    newSkinInput.value = "";
+    setEditorStatus(form, `${labelFor(id)} enabled.`, "ok");
+    syncPreview();
+  });
+
+  try {
+    const handle = await createDuckPreview(previewEl, {
+      colors: duck.body || {},
+      derpy: Boolean(duck.derpy),
+      skins: duck.notes?.skins || {},
+    });
+
+    if (token !== editorToken) {
+      handle?.dispose();
+    } else {
+      localPreview = handle;
+      previewHandle = handle;
+    }
+  } catch (error) {
+    previewEl.textContent = "3D preview unavailable.";
+    previewEl.classList.add("muted");
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const dateValue = String(dateInput.value || "");
+    const parsedDate = dateValue ? new Date(dateValue) : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+      setEditorStatus(form, "Choose a valid date.", "error");
+      return;
+    }
+
+    const statValue = (name) => {
+      const field = form.elements.namedItem(name);
+      const value = field && "value" in field ? Number(field.value) : 1;
+      return Number.isFinite(value) && value > 0 ? value : 1;
+    };
+
+    const payload = {
+      name: nameInput.value.trim(),
+      assembler: assemblerInput.value.trim(),
+      adjectives: adjectivesInput.value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+      body: readColors(form),
+      derpy: readDerpy(form),
+      bio: bioInput.value.trim(),
+      date: parsedDate.toISOString(),
+      stats: {
+        strength: statValue("strength"),
+        health: statValue("health"),
+        focus: statValue("focus"),
+        intelligence: statValue("intelligence"),
+        kindness: statValue("kindness"),
+      },
+      notes: { skins: readSkins(form) },
+    };
+
+    saveButton.disabled = true;
+    setEditorStatus(form, "Saving...");
+
+    try {
+      const response = await fetch(`/ducks/${duck._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        throw new Error("Request failed.");
+      }
+
+      setEditorStatus(form, "Saved.", "ok");
+      closeEditor();
+      await loadDucks();
+    } catch (error) {
+      setEditorStatus(
+        form,
+        "Could not save. Check the fields and try again.",
+        "error",
+      );
+      saveButton.disabled = false;
+    }
+  });
+
+  deleteButton.addEventListener("click", () => {
+    pendingDelete = { id: duck._id, name: duck.name };
+    deleteName.textContent = duck.name;
+    deleteOverlay.classList.remove("hidden");
+  });
+}
+
+function closeEditor() {
+  editorToken += 1;
+  editOverlay.classList.add("hidden");
+  editBody.replaceChildren();
+  if (previewHandle) {
+    previewHandle.dispose();
+    previewHandle = null;
+  }
+}
+
+deleteYes.addEventListener("click", async () => {
+  if (!pendingDelete) {
+    return;
+  }
+
+  deleteYes.disabled = true;
+
+  try {
+    const response = await fetch(`/ducks/${pendingDelete.id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+    });
+
+    if (!response.ok) {
+      throw new Error("Request failed.");
+    }
+
+    deleteOverlay.classList.add("hidden");
+    pendingDelete = null;
+    closeEditor();
+    await loadDucks();
+  } catch (error) {
+    setStatus("Could not delete that duck.", "error");
+  } finally {
+    deleteYes.disabled = false;
+  }
+});
+
+deleteNo.addEventListener("click", () => {
+  pendingDelete = null;
+  deleteOverlay.classList.add("hidden");
+});
+
+editClose.addEventListener("click", closeEditor);
+
+searchInput.addEventListener(
+  "input",
+  debounce(() => {
+    state.q = searchInput.value.trim();
+    state.page = 1;
+    loadDucks();
+  }, 300),
+);
+
+approvedFilter.addEventListener("change", () => {
+  state.approved = approvedFilter.value;
+  state.page = 1;
+  loadDucks();
+});
+
+pageSizeSelect.addEventListener("change", () => {
+  state.limit = Number(pageSizeSelect.value) || 20;
+  state.page = 1;
+  loadDucks();
+});
+
+refreshButton.addEventListener("click", loadDucks);
+
+loadCatalogue();
+loadDucks();

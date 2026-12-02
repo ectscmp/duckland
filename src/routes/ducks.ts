@@ -4,6 +4,7 @@ import {
   getAll,
   getById,
   remove,
+  search,
   update,
 } from "../controllers/duck.js";
 import type { Request, Response, NextFunction } from "express";
@@ -31,6 +32,7 @@ async function checkUser(_req: Request, res: Response, next: NextFunction) {
 }
 
 duckRouter.get("/", getAll);
+duckRouter.get("/search", checkAdmin, search);
 duckRouter.get("/:id", getById);
 duckRouter.post("/", checkUser, create);
 duckRouter.patch("/:id", checkAdmin, update);

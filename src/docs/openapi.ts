@@ -36,6 +36,17 @@ const openApiSpec = {
           kindness: { type: "number", example: 9 },
         },
       },
+      DuckNotes: {
+        type: "object",
+        required: ["skins"],
+        properties: {
+          skins: {
+            type: "object",
+            additionalProperties: { type: "boolean" },
+            example: { luffy_hat: true, darth_vader: false, santa_hat: false },
+          },
+        },
+      },
       Duck: {
         type: "object",
         required: [
@@ -48,6 +59,7 @@ const openApiSpec = {
           "date",
           "approved",
           "stats",
+          "notes",
         ],
         properties: {
           _id: { type: "string", example: "67c60fce854914bf18568eca" },
@@ -64,6 +76,7 @@ const openApiSpec = {
           date: { type: "string", format: "date-time", example: "2026-03-03T00:00:00.000Z" },
           approved: { type: "boolean", example: false },
           stats: { $ref: "#/components/schemas/DuckStats" },
+          notes: { $ref: "#/components/schemas/DuckNotes" },
         },
       },
       DuckCreateRequest: {
@@ -82,6 +95,7 @@ const openApiSpec = {
           date: { type: "string", format: "date-time" },
           approved: { type: "boolean" },
           stats: { $ref: "#/components/schemas/DuckStats" },
+          notes: { $ref: "#/components/schemas/DuckNotes" },
         },
       },
       ErrorResponse: {
@@ -137,6 +151,84 @@ const openApiSpec = {
             description: "Invalid request body",
             content: {
               "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+            },
+          },
+        },
+      },
+    },
+    "/ducks/search": {
+      get: {
+        tags: ["Ducks"],
+        summary: "Search and paginate ducks",
+        parameters: [
+          {
+            in: "query",
+            name: "q",
+            required: false,
+            schema: { type: "string" },
+            description: "Case-insensitive match against name or assembler.",
+          },
+          {
+            in: "query",
+            name: "page",
+            required: false,
+            schema: { type: "integer", minimum: 1, default: 1 },
+          },
+          {
+            in: "query",
+            name: "limit",
+            required: false,
+            schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+          },
+          {
+            in: "query",
+            name: "approved",
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["true", "false", "all"],
+              default: "all",
+            },
+          },
+          {
+            in: "query",
+            name: "sort",
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["date_desc", "date_asc", "name_asc", "name_desc"],
+              default: "date_desc",
+            },
+          },
+        ],
+        responses: {
+          200: {
+            description: "Paginated ducks",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["data", "page", "limit", "total", "totalPages"],
+                  properties: {
+                    data: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/Duck" },
+                    },
+                    page: { type: "integer", example: 1 },
+                    limit: { type: "integer", example: 20 },
+                    total: { type: "integer", example: 42 },
+                    totalPages: { type: "integer", example: 3 },
+                  },
+                },
+              },
+            },
+          },
+          500: {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
         },
@@ -264,6 +356,32 @@ const openApiSpec = {
             description: "Server error",
             content: {
               "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+            },
+          },
+        },
+      },
+    },
+    "/api/skins": {
+      get: {
+        tags: ["Ducks"],
+        summary: "List default duck skins",
+        responses: {
+          200: {
+            description: "Default skin catalogue",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["id", "label"],
+                    properties: {
+                      id: { type: "string", example: "luffy_hat" },
+                      label: { type: "string", example: "Luffy Hat" },
+                    },
+                  },
+                },
+              },
             },
           },
         },
