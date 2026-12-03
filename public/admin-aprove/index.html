@@ -15,30 +15,47 @@
       />
       <div class="nav-buttons">
         <a class="btn nav-bar-btn" href="/">Home</a>
-        <a class="btn nav-bar-btn" href="/users">Users</a>
+        <a class="btn nav-bar-btn" href="/dashboard">My Ducks</a>
+        <a class="btn nav-bar-btn" href="/admin-users">Users</a>
+        <a class="btn nav-bar-btn" href="/admin-skins">Skins</a>
         <a class="btn nav-bar-btn" href="/docs">Documentation</a>
         <a class="btn nav-bar-btn" style="margin-right: 20px" href="/signout"
           >Sign Out</a
         >
       </div>
     </nav>
-    <main class="shell">
+    <main class="shell shell-wide">
       <div class="actions" style="margin-bottom: 1rem">
         <a class="btn secondary" href="/admin">Back</a>
         <a class="btn secondary" href="/admin-review">Current Ducks</a>
+        <a class="btn secondary" href="/admin-users">Manage Users</a>
+        <a class="btn secondary" href="/admin-skins">Manage Skins</a>
       </div>
 
       <section class="panel">
-        <div
-          class="actions"
-          style="justify-content: space-between; align-items: center"
-        >
+        <div class="actions" style="justify-content: space-between; align-items: center">
           <h1 style="margin: 0">Pending Duck Requests</h1>
           <button id="refresh" class="secondary" type="button">Refresh</button>
         </div>
         <p class="muted">Approved ducks are hidden from this list.</p>
+
+        <div class="toolbar">
+          <input
+            id="search"
+            type="search"
+            placeholder="Search by name or assembler"
+            aria-label="Search pending ducks"
+          />
+          <select id="page-size" aria-label="Page size">
+            <option value="20" selected>20 per page</option>
+            <option value="50">50 per page</option>
+            <option value="100">100 per page</option>
+          </select>
+        </div>
+
         <small id="admin-status" class="muted"></small>
-        <div id="pending-list" class="cards" style="margin-top: 0.75rem"></div>
+        <div id="pending-list" class="card-grid" style="margin-top: 0.75rem"></div>
+        <div id="pager" class="pager"></div>
       </section>
     </main>
 

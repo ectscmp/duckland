@@ -1,3 +1,5 @@
+import type { Types } from "mongoose";
+
 interface duckInfo {
   name: string;
   assembler: string;
@@ -7,6 +9,7 @@ interface duckInfo {
   bio: string;
   date: Date;
   approved: boolean;
+  owner?: Types.ObjectId;
   stats: duckStats;
 }
 
@@ -28,4 +31,9 @@ interface duckParts {
   rearRight: duckColor;
 }
 
-export { type duckInfo, type duckStats, type duckParts, type duckColor };
+export {
+  type duckInfo,
+  type duckStats,
+  type duckParts,
+  type duckColor,
+};

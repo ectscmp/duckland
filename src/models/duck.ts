@@ -1,5 +1,5 @@
 import { model, Schema } from "mongoose";
-import type { duckParts, duckStats, duckInfo } from "../interfaces/duckInfo.js";
+import type { duckInfo, duckParts, duckStats } from "../interfaces/duckInfo.js";
 
 const COLORS = [
   "red",
@@ -8,7 +8,7 @@ const COLORS = [
   "yellow",
   "pink",
   "purple",
-  "brown"
+  "brown",
 ];
 
 const duckParts = new Schema({
@@ -36,6 +36,12 @@ const duckInfo: Schema<duckInfo> = new Schema({
   bio: { type: String, required: true },
   date: { type: Date, required: true },
   approved: { type: Boolean, required: true, default: false },
+  owner: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    required: false,
+    index: true,
+  },
   stats: { type: duckStats, required: true },
 });
 

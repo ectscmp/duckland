@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manage Users | Duckland</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <nav class="nav-bar">
+      <img
+        class="nav-bar-img"
+        src="images\cropped-ects-logo.png"
+        alt="ECTS logo"
+      />
+      <div class="nav-buttons">
+        <a class="btn nav-bar-btn" href="/">Home</a>
+        <a class="btn nav-bar-btn" href="/dashboard">My Ducks</a>
+        <a class="btn nav-bar-btn" href="/admin">Admin</a>
+        <a class="btn nav-bar-btn" href="/admin-skins">Skins</a>
+        <a class="btn nav-bar-btn" href="/docs">Documentation</a>
+        <a class="btn nav-bar-btn" style="margin-right: 20px" href="/signout"
+          >Sign Out</a
+        >
+      </div>
+    </nav>
+    <main class="shell shell-wide">
+      <div class="actions" style="margin-bottom: 1rem">
+        <a class="btn secondary" href="/admin">Back</a>
+      </div>
+
+      <div id="user-edit-overlay" class="overlay hidden">
+        <div class="overlay-content modal">
+          <div class="modal-head">
+            <h2 id="user-edit-title">Edit user</h2>
+            <button id="user-edit-close" class="secondary" type="button">
+              Close
+            </button>
+          </div>
+          <div id="user-edit-body"></div>
+        </div>
+      </div>
+
+      <div id="user-delete-overlay" class="overlay hidden">
+        <div class="overlay-content">
+          <h1 style="color: red">Delete this user?</h1>
+          <p id="user-delete-name" class="muted"></p>
+          <div id="user-delete-options" class="grid-2"></div>
+          <div style="margin-top: 1.5rem" class="actions">
+            <button id="user-delete-yes" class="danger" type="button">
+              Delete
+            </button>
+            <button id="user-delete-no" class="secondary" type="button">
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="actions" style="justify-content: space-between; align-items: center">
+          <h1 style="margin: 0">Manage Users</h1>
+          <button id="refresh" class="secondary" type="button">Refresh</button>
+        </div>
+        <p class="muted">
+          Users are created automatically at sign-in. Assign skins here; duck
+          skin choices are made by the user on their dashboard.
+        </p>
+
+        <div class="toolbar">
+          <input
+            id="search"
+            type="search"
+            placeholder="Search by name or email"
+            aria-label="Search users"
+          />
+          <select id="page-size" aria-label="Page size">
+            <option value="20" selected>20 per page</option>
+            <option value="50">50 per page</option>
+            <option value="100">100 per page</option>
+          </select>
+        </div>
+
+        <small id="users-status" class="muted"></small>
+        <div id="users-table" style="margin-top: 0.75rem"></div>
+        <div id="pager" class="pager"></div>
+      </section>
+    </main>
+
+    <script type="module" src="/admin-users/app.js"></script>
+  </body>
+</html>
