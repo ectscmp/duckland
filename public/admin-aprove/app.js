@@ -1,68 +1,112 @@
-import { createDuckPreview } from "/shared/duckPreview.js";
+import { mountDuckThumbnail } from "/shared/duckGallery.js";
+import { renderPager } from "/shared/pager.js";
 
 const listEl = document.getElementById("pending-list");
 const statusEl = document.getElementById("admin-status");
 const refreshBtn = document.getElementById("refresh");
-const previewHandles = new Set();
+const searchInput = document.getElementById("search");
+const pageSizeSelect = document.getElementById("page-size");
+const pager = document.getElementById("pager");
+
+const state = {
+  page: 1,
+  limit: 20,
+  q: "",
+};
+
+let thumbnailHandles = [];
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
+  }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+function debounce(fn, delay) {
+  let timer = 0;
+  return (...args) => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => fn(...args), delay);
+  };
+}
+
+function setStatus(text, kind = "muted") {
+  statusEl.className = kind;
+  statusEl.textContent = text;
+}
+
+function disposeThumbnails() {
+  for (const handle of thumbnailHandles) {
+    handle.dispose();
+  }
+  thumbnailHandles = [];
+}
 
 function renderCard(duck) {
-  const card = document.createElement("article");
-  card.className = "card";
+  const card = el("article", "card duck-card");
 
-  const title = document.createElement("h3");
-  title.textContent = `${duck.name} by ${duck.assembler}`;
+  const thumb = el("div", "duck-thumb");
+  thumbnailHandles.push(mountDuckThumbnail(thumb, duck));
 
-  const bio = document.createElement("p");
-  bio.textContent = duck.bio;
+  const title = el("h3", "", `${duck.name} by ${duck.assembler}`);
 
-  const meta = document.createElement("p");
-  meta.className = "statline";
-  meta.textContent = `Date: ${new Date(duck.date).toLocaleDateString()} | Adjectives: ${duck.adjectives.join(", ")}`;
+  const bio = el("p", "muted", duck.bio);
+
+  const meta = el(
+    "p",
+    "statline",
+    `Date: ${new Date(duck.date).toLocaleDateString()} | Adjectives: ${(duck.adjectives || []).join(", ")}`,
+  );
+
+  const owner = el(
+    "p",
+    "muted",
+    `Owner: ${duck.owner?.displayName || duck.owner?.email || "Unclaimed"}`,
+  );
+
+  const skins = Array.isArray(duck.skins) ? duck.skins : [];
+  const chips = el("div", "chips");
+  if (skins.length === 0) {
+    chips.append(el("span", "muted", "No skins"));
+  } else {
+    for (const skin of skins) {
+      chips.append(el("span", "chip", skin.name || skin.slug || "Skin"));
+    }
+  }
 
   const stats = duck.stats || {};
-  const statLine = document.createElement("p");
-  statLine.className = "statline";
-  statLine.textContent = `STR ${stats.strength ?? "-"} | HP ${stats.health ?? "-"} | FOC ${stats.focus ?? "-"} | INT ${stats.intelligence ?? "-"} | KND ${stats.kindness ?? "-"}`;
+  const statLine = el(
+    "p",
+    "statline",
+    `STR ${stats.strength ?? "-"} | HP ${stats.health ?? "-"} | FOC ${stats.focus ?? "-"} | INT ${stats.intelligence ?? "-"} | KND ${stats.kindness ?? "-"}`,
+  );
 
-  const derpy = document.createElement("p");
-  derpy.className = "statline";
-  derpy.textContent = `Derpy: ${duck.derpy ? "Yes" : "No"}`;
+  const derpy = el(
+    "p",
+    "statline",
+    `Derpy: ${duck.derpy ? "Yes" : "No"}`,
+  );
 
-  const preview = document.createElement("div");
-  preview.className = "duck-preview";
-  preview.setAttribute("aria-label", `${duck.name} 3D preview`);
+  const actions = el("div", "actions");
 
-  let previewHandle = null;
-  createDuckPreview(preview, {
-    colors: duck.body || {},
-    derpy: Boolean(duck.derpy),
-  })
-    .then((handle) => {
-      previewHandle = handle;
-      previewHandles.add(handle);
-    })
-    .catch(() => {
-      preview.textContent = "3D preview unavailable.";
-      preview.classList.add("muted");
-    });
-
-  const actions = document.createElement("div");
-  actions.className = "actions";
-
-  const approveBtn = document.createElement("button");
+  const approveBtn = el("button", "", "Approve");
   approveBtn.type = "button";
-  approveBtn.value = "approve";
-  approveBtn.textContent = "Approve";
 
-  const denyBtn = document.createElement("button");
-  denyBtn.style = "background-color: red";
+  const denyBtn = el("button", "danger", "Deny");
   denyBtn.type = "button";
-  denyBtn.value = "deny";
-  denyBtn.textContent = "Deny";
+
+  const setBusy = (busy) => {
+    approveBtn.disabled = busy;
+    denyBtn.disabled = busy;
+  };
 
   denyBtn.addEventListener("click", async () => {
-    approveBtn.disabled = true;
-    denyBtn.disabled = true;
+    setBusy(true);
     denyBtn.textContent = "Denying...";
 
     try {
@@ -72,29 +116,19 @@ function renderCard(duck) {
       });
 
       if (!response.ok) {
-        throw new Error("Could not Deny.");
+        throw new Error("Could not deny.");
       }
 
-      if (previewHandle) {
-        previewHandle.dispose();
-        previewHandles.delete(previewHandle);
-      }
-      card.remove();
-      if (!listEl.children.length) {
-        listEl.innerHTML = `<div class="card"><p class="muted">No pending requests.</p></div>`;
-      }
+      await loadPending();
     } catch (error) {
-      approveBtn.disabled = false;
-      denyBtn.disabled = false;
+      setBusy(false);
       denyBtn.textContent = "Deny";
-      statusEl.className = "error";
-      statusEl.textContent = "Failed to deny a request.";
+      setStatus("Failed to deny a request.", "error");
     }
   });
 
   approveBtn.addEventListener("click", async () => {
-    approveBtn.disabled = true;
-    denyBtn.disabled = true;
+    setBusy(true);
     approveBtn.textContent = "Approving...";
 
     try {
@@ -108,61 +142,78 @@ function renderCard(duck) {
         throw new Error("Could not approve.");
       }
 
-      if (previewHandle) {
-        previewHandle.dispose();
-        previewHandles.delete(previewHandle);
-      }
-      card.remove();
-      if (!listEl.children.length) {
-        listEl.innerHTML = `<div class="card"><p class="muted">No pending requests.</p></div>`;
-      }
+      await loadPending();
     } catch (error) {
-      approveBtn.disabled = false;
+      setBusy(false);
       approveBtn.textContent = "Approve";
-      statusEl.className = "error";
-      statusEl.textContent = "Failed to approve a request.";
+      setStatus("Failed to approve a request.", "error");
     }
   });
 
-  actions.append(approveBtn);
-  actions.append(denyBtn);
-  card.append(title, meta, bio, statLine, derpy, preview, actions);
+  actions.append(approveBtn, denyBtn);
+  card.append(thumb, title, meta, owner, bio, statLine, derpy, chips, actions);
   return card;
 }
 
 async function loadPending() {
-  previewHandles.forEach((handle) => handle.dispose());
-  previewHandles.clear();
+  disposeThumbnails();
+  listEl.replaceChildren();
+  setStatus("Loading...");
 
-  statusEl.className = "muted";
-  statusEl.textContent = "Loading...";
-  listEl.innerHTML = "";
+  const params = new URLSearchParams({
+    q: state.q,
+    page: String(state.page),
+    limit: String(state.limit),
+    approved: "false",
+  });
 
   try {
-    const response = await fetch("/ducks");
+    const response = await fetch(`/ducks/search?${params.toString()}`);
     if (!response.ok) {
       throw new Error("Could not load requests.");
     }
 
-    const ducks = await response.json();
-    const pending = ducks.filter((duck) => !duck.approved);
+    const result = await response.json();
+    state.page = result.page;
 
-    if (!pending.length) {
-      listEl.innerHTML = `<div class="card"><p class="muted">No pending requests.</p></div>`;
+    if (!Array.isArray(result.data) || result.data.length === 0) {
+      listEl.append(
+        el("div", "card empty-card", "No pending requests."),
+      );
     } else {
-      pending.forEach((duck) => {
+      for (const duck of result.data) {
         listEl.append(renderCard(duck));
-      });
+      }
     }
 
-    statusEl.className = "ok";
-    statusEl.textContent = `Showing ${pending.length} pending request(s).`;
+    renderPager(pager, result, (page) => {
+      state.page = page;
+      loadPending();
+    });
+
+    setStatus(`${result.total} pending request(s).`, "ok");
   } catch (error) {
-    statusEl.className = "error";
-    statusEl.textContent = "Could not load duck requests.";
-    listEl.innerHTML = "";
+    pager.replaceChildren();
+    setStatus("Could not load duck requests.", "error");
+    listEl.replaceChildren();
   }
 }
 
+searchInput.addEventListener(
+  "input",
+  debounce(() => {
+    state.q = searchInput.value.trim();
+    state.page = 1;
+    loadPending();
+  }, 300),
+);
+
+pageSizeSelect.addEventListener("change", () => {
+  state.limit = Number(pageSizeSelect.value) || 20;
+  state.page = 1;
+  loadPending();
+});
+
 refreshBtn.addEventListener("click", loadPending);
+
 loadPending();

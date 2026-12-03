@@ -2,11 +2,17 @@ const openApiSpec = {
   openapi: "3.0.3",
   info: {
     title: "Duckland API",
-    version: "1.0.0",
-    description: "API documentation for Duckland duck management endpoints.",
+    version: "2.0.0",
+    description:
+      "API documentation for Duckland ducks, users, duck ownership, and skins.",
   },
   servers: [{ url: "/" }],
-  tags: [{ name: "Ducks", description: "Duck CRUD operations" }],
+  tags: [
+    { name: "Ducks", description: "Duck CRUD and search" },
+    { name: "Users", description: "Admin user and skin assignment management" },
+    { name: "Skins", description: "Admin skin catalogue management" },
+    { name: "Me", description: "Current-user dashboard endpoints" },
+  ],
   components: {
     schemas: {
       DuckColor: {
@@ -36,6 +42,80 @@ const openApiSpec = {
           kindness: { type: "number", example: 9 },
         },
       },
+      OwnerRef: {
+        type: "object",
+        nullable: true,
+        properties: {
+          _id: { type: "string", example: "67c60fce854914bf18568eca" },
+          displayName: { type: "string", example: "Logan Ullrich" },
+          email: { type: "string", example: "logan@example.com" },
+        },
+      },
+      SkinSummary: {
+        type: "object",
+        required: ["_id", "slug", "name"],
+        properties: {
+          _id: { type: "string", example: "67c60fce854914bf18568ecb" },
+          slug: { type: "string", example: "luffy_hat" },
+          name: { type: "string", example: "Luffy Hat" },
+          description: { type: "string" },
+          imagePath: { type: "string", example: "skins/images/123-abcd.png" },
+          imageMimeType: { type: "string", example: "image/png" },
+        },
+      },
+      Skin: {
+        type: "object",
+        required: ["_id", "slug", "name"],
+        properties: {
+          _id: { type: "string", example: "67c60fce854914bf18568ecb" },
+          slug: { type: "string", example: "luffy_hat" },
+          name: { type: "string", example: "Luffy Hat" },
+          description: { type: "string" },
+          imagePath: { type: "string" },
+          imageMimeType: { type: "string" },
+          modelPath: { type: "string" },
+          modelType: { type: "string", enum: ["", "glb", "obj"] },
+          assignedUsers: { type: "integer", example: 2 },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      User: {
+        type: "object",
+        required: ["_id", "email", "displayName"],
+        properties: {
+          _id: { type: "string", example: "67c60fce854914bf18568eca" },
+          email: { type: "string", example: "logan@example.com" },
+          displayName: { type: "string", example: "Logan Ullrich" },
+          tenantId: { type: "string" },
+          accountId: { type: "string" },
+          active_ducks: {
+            type: "array",
+            items: { type: "string" },
+          },
+          pending_ducks: {
+            type: "array",
+            items: { type: "string" },
+          },
+          skins: {
+            type: "array",
+            items: { $ref: "#/components/schemas/SkinSummary" },
+          },
+          duck_skins: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["duck", "skins"],
+              properties: {
+                duck: { type: "string" },
+                skins: { type: "array", items: { type: "string" } },
+              },
+            },
+          },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
       Duck: {
         type: "object",
         required: [
@@ -52,7 +132,8 @@ const openApiSpec = {
         properties: {
           _id: { type: "string", example: "67c60fce854914bf18568eca" },
           name: { type: "string", example: "Sir Quacksalot" },
-          assembler: { type: "string", example: "Blandd" },
+          assembler: { type: "string", example: "Logan Ullrich" },
+          owner: { $ref: "#/components/schemas/OwnerRef" },
           adjectives: {
             type: "array",
             items: { type: "string" },
@@ -60,14 +141,43 @@ const openApiSpec = {
           },
           body: { $ref: "#/components/schemas/DuckParts" },
           derpy: { type: "boolean", example: true },
-          bio: { type: "string", example: "A focused duck with legendary kindness." },
-          date: { type: "string", format: "date-time", example: "2026-03-03T00:00:00.000Z" },
+          bio: {
+            type: "string",
+            example: "A focused duck with legendary kindness.",
+          },
+          date: {
+            type: "string",
+            format: "date-time",
+            example: "2026-03-03T00:00:00.000Z",
+          },
           approved: { type: "boolean", example: false },
           stats: { $ref: "#/components/schemas/DuckStats" },
+          skins: {
+            type: "array",
+            items: { $ref: "#/components/schemas/SkinSummary" },
+          },
         },
       },
       DuckCreateRequest: {
-        allOf: [{ $ref: "#/components/schemas/Duck" }],
+        type: "object",
+        required: [
+          "name",
+          "adjectives",
+          "body",
+          "derpy",
+          "bio",
+          "date",
+          "stats",
+        ],
+        properties: {
+          name: { type: "string" },
+          adjectives: { type: "array", items: { type: "string" } },
+          body: { $ref: "#/components/schemas/DuckParts" },
+          derpy: { type: "boolean" },
+          bio: { type: "string" },
+          date: { type: "string", format: "date-time" },
+          stats: { $ref: "#/components/schemas/DuckStats" },
+        },
       },
       DuckUpdateRequest: {
         type: "object",
@@ -75,6 +185,7 @@ const openApiSpec = {
         properties: {
           name: { type: "string" },
           assembler: { type: "string" },
+          owner: { type: "string", nullable: true },
           adjectives: { type: "array", items: { type: "string" } },
           body: { $ref: "#/components/schemas/DuckParts" },
           derpy: { type: "boolean" },
@@ -100,17 +211,22 @@ const openApiSpec = {
         summary: "Get all ducks",
         responses: {
           200: {
-            description: "All ducks",
+            description: "All ducks with owner and effective skins",
             content: {
               "application/json": {
-                schema: { type: "array", items: { $ref: "#/components/schemas/Duck" } },
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/Duck" },
+                },
               },
             },
           },
           500: {
             description: "Server error",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
         },
@@ -118,6 +234,8 @@ const openApiSpec = {
       post: {
         tags: ["Ducks"],
         summary: "Create a new duck",
+        description:
+          "The signed-in user becomes the owner. Assembler, owner, and approved are forced by the server.",
         requestBody: {
           required: true,
           content: {
@@ -130,13 +248,123 @@ const openApiSpec = {
           201: {
             description: "Created duck",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/Duck" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Duck" },
+              },
             },
           },
           400: {
             description: "Invalid request body",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          401: {
+            description: "Not signed in",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/ducks/search": {
+      get: {
+        tags: ["Ducks"],
+        summary: "Search and paginate ducks (admin)",
+        parameters: [
+          {
+            in: "query",
+            name: "q",
+            required: false,
+            schema: { type: "string" },
+            description: "Case-insensitive match against name or assembler.",
+          },
+          {
+            in: "query",
+            name: "owner",
+            required: false,
+            schema: { type: "string" },
+            description: "Filter by owner user id.",
+          },
+          {
+            in: "query",
+            name: "page",
+            required: false,
+            schema: { type: "integer", minimum: 1, default: 1 },
+          },
+          {
+            in: "query",
+            name: "limit",
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 20,
+            },
+          },
+          {
+            in: "query",
+            name: "approved",
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["true", "false", "all"],
+              default: "all",
+            },
+          },
+          {
+            in: "query",
+            name: "sort",
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["date_desc", "date_asc", "name_asc", "name_desc"],
+              default: "date_desc",
+            },
+          },
+        ],
+        responses: {
+          200: {
+            description: "Paginated ducks",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["data", "page", "limit", "total", "totalPages"],
+                  properties: {
+                    data: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/Duck" },
+                    },
+                    page: { type: "integer", example: 1 },
+                    limit: { type: "integer", example: 20 },
+                    total: { type: "integer", example: 42 },
+                    totalPages: { type: "integer", example: 3 },
+                  },
+                },
+              },
+            },
+          },
+          403: {
+            description: "Admin access required",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          500: {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
         },
@@ -158,32 +386,32 @@ const openApiSpec = {
           200: {
             description: "Duck",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/Duck" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Duck" },
+              },
             },
           },
           400: {
             description: "Invalid id",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
           404: {
             description: "Not found",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
-            },
-          },
-          500: {
-            description: "Server error",
-            content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
         },
       },
       patch: {
         tags: ["Ducks"],
-        summary: "Update a duck",
+        summary: "Update a duck (admin)",
         parameters: [
           {
             in: "path",
@@ -204,26 +432,40 @@ const openApiSpec = {
           200: {
             description: "Updated duck",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/Duck" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Duck" },
+              },
             },
           },
           400: {
             description: "Invalid id or body",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          403: {
+            description: "Admin access required",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
           404: {
             description: "Not found",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
         },
       },
       delete: {
         tags: ["Ducks"],
-        summary: "Delete a duck",
+        summary: "Delete a duck (admin)",
         parameters: [
           {
             in: "path",
@@ -251,19 +493,609 @@ const openApiSpec = {
           400: {
             description: "Invalid id",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          403: {
+            description: "Admin access required",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
           404: {
             description: "Not found",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
-          500: {
-            description: "Server error",
+        },
+      },
+    },
+    "/api/me": {
+      get: {
+        tags: ["Me"],
+        summary: "Get the signed-in account and database user",
+        responses: {
+          200: {
+            description: "Current account and database user",
             content: {
-              "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    user: { type: "object", nullable: true },
+                    username: { type: "string" },
+                    name: { type: "string" },
+                    dbUser: { $ref: "#/components/schemas/User" },
+                  },
+                },
+              },
+            },
+          },
+          401: {
+            description: "Not signed in",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/me/ducks": {
+      get: {
+        tags: ["Me"],
+        summary: "Get the signed-in user's ducks",
+        responses: {
+          200: {
+            description: "Owned ducks with effective skins",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/Duck" },
+                },
+              },
+            },
+          },
+          401: {
+            description: "Not signed in",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/me/skins": {
+      get: {
+        tags: ["Me"],
+        summary: "Get skins assigned to the signed-in user",
+        responses: {
+          200: {
+            description: "Assigned skins",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/SkinSummary" },
+                },
+              },
+            },
+          },
+          401: {
+            description: "Not signed in",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/me/ducks/{duckId}/skins": {
+      put: {
+        tags: ["Me"],
+        summary: "Set the skins applied to one owned duck",
+        parameters: [
+          {
+            in: "path",
+            name: "duckId",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["skins"],
+                properties: {
+                  skins: {
+                    type: "array",
+                    items: { type: "string" },
+                    description:
+                      "Skin ids from the current user's assigned inventory.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Updated duck skins",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    duckId: { type: "string" },
+                    skins: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/SkinSummary" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description: "Invalid request",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          403: {
+            description: "Skin not assigned to the user",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          404: {
+            description: "Duck not owned by the user",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/users": {
+      get: {
+        tags: ["Users"],
+        summary: "List users (admin)",
+        parameters: [
+          {
+            in: "query",
+            name: "q",
+            required: false,
+            schema: { type: "string" },
+            description: "Case-insensitive match against name or email.",
+          },
+          {
+            in: "query",
+            name: "page",
+            required: false,
+            schema: { type: "integer", minimum: 1, default: 1 },
+          },
+          {
+            in: "query",
+            name: "limit",
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 20,
+            },
+          },
+        ],
+        responses: {
+          200: {
+            description: "Paginated users",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["data", "page", "limit", "total", "totalPages"],
+                  properties: {
+                    data: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/User" },
+                    },
+                    page: { type: "integer" },
+                    limit: { type: "integer" },
+                    total: { type: "integer" },
+                    totalPages: { type: "integer" },
+                  },
+                },
+              },
+            },
+          },
+          403: {
+            description: "Admin access required",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/users/options": {
+      get: {
+        tags: ["Users"],
+        summary: "List lightweight user options (admin)",
+        responses: {
+          200: {
+            description: "User options for owner selectors",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      _id: { type: "string" },
+                      displayName: { type: "string" },
+                      email: { type: "string" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          403: {
+            description: "Admin access required",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/users/{id}": {
+      get: {
+        tags: ["Users"],
+        summary: "Get a user and their ducks (admin)",
+        parameters: [
+          {
+            in: "path",
+            name: "id",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: {
+            description: "User and owned ducks",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    user: { $ref: "#/components/schemas/User" },
+                    ducks: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/Duck" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          404: {
+            description: "Not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+      patch: {
+        tags: ["Users"],
+        summary: "Replace a user's assigned skins (admin)",
+        parameters: [
+          {
+            in: "path",
+            name: "id",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["skins"],
+                properties: {
+                  skins: { type: "array", items: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Updated user",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/User" },
+              },
+            },
+          },
+          400: {
+            description: "Invalid request",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          404: {
+            description: "Not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+      delete: {
+        tags: ["Users"],
+        summary: "Delete a user (admin)",
+        description:
+          "If the user owns ducks, pass mode=cascade or mode=reassign&reassignTo=<userId>.",
+        parameters: [
+          {
+            in: "path",
+            name: "id",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            in: "query",
+            name: "mode",
+            required: false,
+            schema: { type: "string", enum: ["cascade", "reassign"] },
+          },
+          {
+            in: "query",
+            name: "reassignTo",
+            required: false,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: {
+            description: "Deleted",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    message: { type: "string", example: "User deleted." },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description: "Invalid request",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          409: {
+            description: "User owns ducks and no handling mode was provided",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/skins": {
+      get: {
+        tags: ["Skins"],
+        summary: "List the full skin catalogue (admin)",
+        responses: {
+          200: {
+            description: "Skin catalogue",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/Skin" },
+                },
+              },
+            },
+          },
+          403: {
+            description: "Admin access required",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        tags: ["Skins"],
+        summary: "Create a skin (admin)",
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                required: ["slug", "name"],
+                properties: {
+                  slug: { type: "string", example: "luffy_hat" },
+                  name: { type: "string", example: "Luffy Hat" },
+                  description: { type: "string" },
+                  image: {
+                    type: "string",
+                    format: "binary",
+                    description: "PNG, JPEG, or WebP up to 5 MB.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: {
+            description: "Created skin",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Skin" },
+              },
+            },
+          },
+          400: {
+            description: "Invalid request",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          409: {
+            description: "Slug already exists",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/skins/{id}": {
+      patch: {
+        tags: ["Skins"],
+        summary: "Update a skin (admin)",
+        description: "Slug is immutable after creation.",
+        parameters: [
+          {
+            in: "path",
+            name: "id",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  description: { type: "string" },
+                  image: {
+                    type: "string",
+                    format: "binary",
+                    description: "Replacement image.",
+                  },
+                  removeImage: { type: "boolean" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Updated skin",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Skin" },
+              },
+            },
+          },
+          400: {
+            description: "Invalid request",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+          404: {
+            description: "Not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
+        },
+      },
+      delete: {
+        tags: ["Skins"],
+        summary: "Delete a skin and cascade unassign it (admin)",
+        parameters: [
+          {
+            in: "path",
+            name: "id",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: {
+            description: "Deleted",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    message: { type: "string", example: "Skin deleted." },
+                    skin: { $ref: "#/components/schemas/Skin" },
+                  },
+                },
+              },
+            },
+          },
+          404: {
+            description: "Not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
             },
           },
         },
