@@ -13,6 +13,19 @@ function hasFlag(name: string): boolean {
   return process.argv.includes(name);
 }
 
+function getListArg(name: string): string[] | undefined {
+  const value = getArg(name);
+  if (value === undefined) return undefined;
+  const items = value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (items.length === 0) {
+    fail(`${name} was provided but contained no collection names.`);
+  }
+  return items;
+}
+
 function fail(message: string): never {
   console.error(`\nERROR: ${message}\n`);
   process.exit(1);
@@ -38,6 +51,7 @@ async function main(): Promise<void> {
   const insertOnly = hasFlag("--insert-only");
   const allowProd = hasFlag("--allow-prod");
   const confirmed = hasFlag("--yes");
+  const only = getListArg("--collections");
 
   if (from === to) {
     fail("Source and destination databases must be different.");
@@ -69,13 +83,33 @@ async function main(): Promise<void> {
     const sourceDb = client.db(from);
     const targetDb = client.db(to);
 
-    const collections = await sourceDb
+    const availableCollections = await sourceDb
       .listCollections({}, { nameOnly: true })
       .toArray();
 
-    if (collections.length === 0) {
+    if (availableCollections.length === 0) {
       fail(`Source database "${from}" has no collections.`);
     }
+
+    const availableNames = new Set(
+      availableCollections.map((collection) => collection.name),
+    );
+    if (only) {
+      const missing = only.filter((name) => !availableNames.has(name));
+      if (missing.length > 0) {
+        fail(
+          `Source database "${from}" is missing requested collection(s): ${missing.join(", ")}.`,
+        );
+      }
+    }
+
+    const collections = only
+      ? availableCollections.filter((collection) => only.includes(collection.name))
+      : availableCollections;
+
+    console.log(
+      `Collections: ${only ? only.join(", ") : `all (${collections.length})`}`,
+    );
 
     const results: Array<{ name: string; source: number; target: number }> = [];
 

@@ -63,6 +63,22 @@ function renderCard(duck) {
     `Date: ${new Date(duck.date).toLocaleDateString()} | Adjectives: ${(duck.adjectives || []).join(", ")}`,
   );
 
+  const owner = el(
+    "p",
+    "muted",
+    `Owner: ${duck.owner?.displayName || duck.owner?.email || "Unclaimed"}`,
+  );
+
+  const skins = Array.isArray(duck.skins) ? duck.skins : [];
+  const chips = el("div", "chips");
+  if (skins.length === 0) {
+    chips.append(el("span", "muted", "No skins"));
+  } else {
+    for (const skin of skins) {
+      chips.append(el("span", "chip", skin.name || skin.slug || "Skin"));
+    }
+  }
+
   const stats = duck.stats || {};
   const statLine = el(
     "p",
@@ -135,7 +151,7 @@ function renderCard(duck) {
   });
 
   actions.append(approveBtn, denyBtn);
-  card.append(thumb, title, meta, bio, statLine, derpy, actions);
+  card.append(thumb, title, meta, owner, bio, statLine, derpy, chips, actions);
   return card;
 }
 

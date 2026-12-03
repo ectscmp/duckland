@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Duckland Frontends</title>
+    <title>Duckland Home</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -14,6 +14,9 @@
         alt="ECTS logo"
       />
       <div class="nav-buttons">
+        <a class="btn nav-bar-btn" href="/dashboard">My Ducks</a>
+        <a class="btn nav-bar-btn" href="/users">Submit a Duck</a>
+        <a class="btn nav-bar-btn" href="/admin">Admin</a>
         <a class="btn nav-bar-btn" href="/docs">Documentation</a>
         <a class="btn nav-bar-btn" style="margin-right: 20px" href="/signout"
           >Sign Out</a
@@ -22,9 +25,13 @@
     </nav>
     <main class="shell">
       <h1>Duckland</h1>
-      <p class="muted">Choose a portal.</p>
+      <p class="muted">
+        Manage your ducks and skins, submit a new duck, or open the admin tools.
+      </p>
       <div class="actions">
-        <a class="btn" href="/users">User Portal</a>
+        <a class="btn" href="/dashboard">My Ducks &amp; Skins</a>
+        <a class="btn secondary" href="/users">Submit a Duck</a>
+        <a class="btn secondary" href="/docs">Documentation</a>
         <a class="btn secondary" href="/admin">Admin Portal</a>
       </div>
     </main>

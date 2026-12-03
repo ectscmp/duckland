@@ -6,12 +6,18 @@ import { fileURLToPath } from "node:url";
 import attemptDatabaseConnection from "./database/connect.js";
 import openApiSpec from "./docs/openapi.js";
 import duckRouter from "./routes/ducks.js";
+import { meRouter, userRouter } from "./routes/users.js";
+import skinRouter from "./routes/skins.js";
 import session from "express-session";
 import { ConfidentialClientApplication } from "@azure/msal-node";
 import dotenv from "dotenv";
-import type { Request, Response, NextFunction } from "express";
-import { Admin } from "./models/admin.js";
-import { DEFAULT_SKINS, skinLabel } from "./constants/skins.js";
+import {
+  requireAdminPage,
+  requireUserPage,
+} from "./middleware/auth.js";
+import { me } from "./controllers/user.js";
+import { ensureUserFromAccount } from "./services/userService.js";
+import { uploadRoot } from "./lib/uploads.js";
 import crypto from "crypto";
 
 await attemptDatabaseConnection();
@@ -47,25 +53,6 @@ app.use(
   }),
 );
 app.use(express.json());
-
-async function checkAdmin(_req: Request, res: Response, next: NextFunction) {
-  const admin = await Admin.findOne({
-    email: _req.session.user?.username as string,
-  });
-  if (!admin) {
-    return res.redirect("/?admin_issue=true");
-  } else {
-    return next();
-  }
-}
-
-async function checkUser(_req: Request, res: Response, next: NextFunction) {
-  if (!_req.session.user) {
-    return res.redirect("/");
-  } else {
-    return next();
-  }
-}
 
 app.get("/", async (_req, res) => {
   let admin_issue = Boolean(_req.query.admin_issue);
@@ -104,41 +91,49 @@ app.get("/signout", (_req, res) => {
   });
 });
 
-app.get("/admin", checkUser, checkAdmin, (_req, res) => {
+app.get("/admin", requireUserPage, requireAdminPage, (_req, res) => {
   res.sendFile(path.join(publicDir, "admin", "index.html"));
 });
 
-app.get("/users", checkUser, (_req, res) => {
+app.get("/users", requireUserPage, (_req, res) => {
   res.sendFile(path.join(publicDir, "users", "index.html"));
 });
 
-app.get("/admin-aprove", checkUser, checkAdmin, (_req, res) => {
+app.get("/dashboard", requireUserPage, (_req, res) => {
+  res.sendFile(path.join(publicDir, "dashboard", "index.html"));
+});
+
+app.get("/admin-aprove", requireUserPage, requireAdminPage, (_req, res) => {
   res.sendFile(path.join(publicDir, "admin-aprove", "index.html"));
 });
 
-app.get("/admin-review", checkUser, checkAdmin, (_req, res) => {
+app.get("/admin-review", requireUserPage, requireAdminPage, (_req, res) => {
   res.sendFile(path.join(publicDir, "admin-review", "index.html"));
+});
+
+app.get("/admin-users", requireUserPage, requireAdminPage, (_req, res) => {
+  res.sendFile(path.join(publicDir, "admin-users", "index.html"));
+});
+
+app.get("/admin-skins", requireUserPage, requireAdminPage, (_req, res) => {
+  res.sendFile(path.join(publicDir, "admin-skins", "index.html"));
 });
 
 app.get("/form-submitted", (_req, res) => {
   res.sendFile(path.join(publicDir, "form-submitted", "index.html"));
 });
 
+app.use(
+  "/uploads/skins",
+  express.static(path.join(uploadRoot, "skins"), {
+    index: false,
+    dotfiles: "deny",
+  }),
+);
+
 app.use(express.static(publicDir));
 
-app.get("/api/me", (req, res) => {
-  if (!req.session.user) {
-    return res.status(401).json({ user: null });
-  }
-
-  let name = req.session.user.name;
-  name = name?.replace("CMP - ", "");
-  res.json({
-    user: req.session.user,
-    username: req.session.user.username,
-    name: name,
-  });
-});
+app.get("/api/me", me);
 
 app.get("/redirect", async (_req, res) => {
   const code = _req.query.code as string;
@@ -156,6 +151,12 @@ app.get("/redirect", async (_req, res) => {
     }
     _req.session.user = response.account;
 
+    try {
+      await ensureUserFromAccount(response.account);
+    } catch (error) {
+      console.error("Could not synchronize the signed-in user:", error);
+    }
+
     res.redirect("/");
   } catch (err) {
     console.error(err);
@@ -164,21 +165,15 @@ app.get("/redirect", async (_req, res) => {
 });
 
 app.use("/ducks", duckRouter);
-
-app.get("/api/skins", checkUser, checkAdmin, (_req, res) => {
-  res.status(200).json(
-    DEFAULT_SKINS.map((id) => ({
-      id,
-      label: skinLabel(id),
-    })),
-  );
-});
+app.use("/api/users", userRouter);
+app.use("/api/me", meRouter);
+app.use("/api/skins", skinRouter);
 
 app.get("/docs.json", (_req, res) => {
   res.status(200).json(openApiSpec);
 });
 
-app.get("/docs", checkUser, (_req, res) => {
+app.get("/docs", requireUserPage, (_req, res) => {
   res.type("html").send(`<!doctype html>
 <html lang="en">
   <head>
@@ -197,7 +192,8 @@ app.get("/docs", checkUser, (_req, res) => {
       />
       <div class="nav-buttons">
         <a class="btn nav-bar-btn" href="/">Home</a>
-        <a class="btn nav-bar-btn" href="/users">Users</a>
+        <a class="btn nav-bar-btn" href="/dashboard">My Ducks</a>
+        <a class="btn nav-bar-btn" href="/users">Submit a Duck</a>
         <a class="btn nav-bar-btn" href="/admin">Admin</a>
         <a class="btn nav-bar-btn" style="margin-right: 20px" href="/signout"
           >Sign Out</a

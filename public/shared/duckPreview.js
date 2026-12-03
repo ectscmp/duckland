@@ -114,6 +114,22 @@ function applyColorsAndDerpy(root, colors, derpy) {
 const SKIN_ORDER = ["luffy_hat", "darth_vader", "santa_hat"];
 const SKIN_SHAPES = ["cone", "dome", "box"];
 
+function normalizeSkinIds(skins) {
+  if (Array.isArray(skins)) {
+    return skins
+      .map((entry) => (typeof entry === "string" ? entry : entry?.slug))
+      .filter(Boolean);
+  }
+
+  if (skins && typeof skins === "object") {
+    return Object.entries(skins)
+      .filter(([, enabled]) => enabled)
+      .map(([id]) => id);
+  }
+
+  return [];
+}
+
 function hashString(value) {
   let hash = 0;
   const text = String(value || "");
@@ -319,9 +335,7 @@ function applySkins(duckRig, skins) {
     disposeSkinGroup(existing);
   }
 
-  const active = Object.entries(skins || {})
-    .filter(([, enabled]) => enabled)
-    .map(([id]) => id);
+  const active = normalizeSkinIds(skins);
 
   if (active.length === 0) {
     return;

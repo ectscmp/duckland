@@ -1,11 +1,5 @@
 import { model, Schema } from "mongoose";
-import type {
-  duckParts,
-  duckStats,
-  duckInfo,
-  duckNotes,
-} from "../interfaces/duckInfo.js";
-import { defaultSkinMap } from "../constants/skins.js";
+import type { duckInfo, duckParts, duckStats } from "../interfaces/duckInfo.js";
 
 const COLORS = [
   "red",
@@ -14,7 +8,7 @@ const COLORS = [
   "yellow",
   "pink",
   "purple",
-  "brown"
+  "brown",
 ];
 
 const duckParts = new Schema({
@@ -33,18 +27,6 @@ const duckStats: Schema<duckStats> = new Schema({
   kindness: { type: Number, required: true, default: 1 },
 });
 
-const duckNotes: Schema<duckNotes> = new Schema(
-  {
-    skins: {
-      type: Map,
-      of: Boolean,
-      required: true,
-      default: () => defaultSkinMap(),
-    },
-  },
-  { _id: false },
-);
-
 const duckInfo: Schema<duckInfo> = new Schema({
   name: { type: String, required: true },
   assembler: { type: String, required: true },
@@ -54,12 +36,13 @@ const duckInfo: Schema<duckInfo> = new Schema({
   bio: { type: String, required: true },
   date: { type: Date, required: true },
   approved: { type: Boolean, required: true, default: false },
-  stats: { type: duckStats, required: true },
-  notes: {
-    type: duckNotes,
-    required: true,
-    default: () => ({ skins: defaultSkinMap() }),
+  owner: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    required: false,
+    index: true,
   },
+  stats: { type: duckStats, required: true },
 });
 
 export const Duck = model<duckInfo>("Duck", duckInfo);

@@ -36,11 +36,7 @@ const state = {
   approved: "true",
 };
 
-let catalogue = [
-  { id: "luffy_hat", label: "Luffy Hat" },
-  { id: "darth_vader", label: "Darth Vader" },
-  { id: "santa_hat", label: "Santa Hat" },
-];
+let users = [];
 let thumbnailHandles = [];
 let previewHandle = null;
 let editorToken = 0;
@@ -71,18 +67,6 @@ function debounce(fn, delay) {
   };
 }
 
-function labelFor(id) {
-  const known = catalogue.find((skin) => skin.id === id);
-  if (known) {
-    return known.label;
-  }
-  return id
-    .split("_")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
 function formatDate(isoString) {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
@@ -105,21 +89,6 @@ function setEditorStatus(form, text, kind = "muted") {
   node.textContent = text;
 }
 
-async function loadCatalogue() {
-  try {
-    const response = await fetch("/api/skins");
-    if (!response.ok) {
-      return;
-    }
-    const skins = await response.json();
-    if (Array.isArray(skins) && skins.length > 0) {
-      catalogue = skins;
-    }
-  } catch (error) {
-    // Keep the built-in fallback list.
-  }
-}
-
 function disposeThumbnails() {
   for (const handle of thumbnailHandles) {
     handle.dispose();
@@ -127,10 +96,8 @@ function disposeThumbnails() {
   thumbnailHandles = [];
 }
 
-function activeSkinIds(duck) {
-  return Object.entries(duck.notes?.skins || {})
-    .filter(([, enabled]) => enabled)
-    .map(([id]) => id);
+function duckSkins(duck) {
+  return Array.isArray(duck.skins) ? duck.skins : [];
 }
 
 function renderCard(duck) {
@@ -144,6 +111,11 @@ function renderCard(duck) {
 
   const title = el("h3", "", duck.name);
   const assembler = el("p", "muted", `by ${duck.assembler}`);
+  const owner = el(
+    "p",
+    "muted",
+    `Owner: ${duck.owner?.displayName || duck.owner?.email || "Unclaimed"}`,
+  );
 
   const badge = el(
     "span",
@@ -157,13 +129,21 @@ function renderCard(duck) {
     `Added ${formatDate(duck.date) || "unknown"}`,
   );
 
-  const skins = activeSkinIds(duck);
+  const stats = duck.stats || {};
+  const statLine = el(
+    "p",
+    "statline",
+    `S: ${stats.strength ?? "-"} | H: ${stats.health ?? "-"} | I: ${stats.intelligence ?? "-"} | F: ${stats.focus ?? "-"} | K: ${stats.kindness ?? "-"}`,
+  );
+  statLine.title = "Strength | Health | Intelligence | Focus | Kindness";
+
+  const skins = duckSkins(duck);
   const chips = el("div", "chips");
   if (skins.length === 0) {
     chips.append(el("span", "muted", "No skins"));
   } else {
-    for (const id of skins) {
-      chips.append(el("span", "chip", labelFor(id)));
+    for (const skin of skins) {
+      chips.append(el("span", "chip", skin.name || skin.slug || "Skin"));
     }
   }
 
@@ -185,8 +165,33 @@ function renderCard(duck) {
     open();
   });
 
-  card.append(thumb, title, assembler, badge, date, chips, actions);
+  card.append(
+    thumb,
+    title,
+    assembler,
+    owner,
+    badge,
+    date,
+    statLine,
+    chips,
+    actions,
+  );
   return card;
+}
+
+async function loadUsers() {
+  try {
+    const response = await fetch("/api/users/options");
+    if (!response.ok) {
+      return;
+    }
+    const result = await response.json();
+    if (Array.isArray(result)) {
+      users = result;
+    }
+  } catch (error) {
+    // The editor still works with an Unclaimed-only owner list.
+  }
 }
 
 async function loadDucks() {
@@ -266,17 +271,45 @@ function buildNumberInput(name, value) {
   return input;
 }
 
-function addSkinRow(list, id, checked) {
-  const row = el("label", "skin-row");
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.dataset.skinId = id;
-  input.checked = Boolean(checked);
+function buildOwnerSelect(duck) {
+  const select = el("select");
+  select.name = "owner";
 
-  row.append(input, el("span", "", labelFor(id)));
-  list.append(row);
+  const unclaimed = document.createElement("option");
+  unclaimed.value = "";
+  unclaimed.textContent = "Unclaimed";
+  select.append(unclaimed);
 
-  return input;
+  const currentOwner =
+    typeof duck.owner === "string" ? duck.owner : duck.owner?._id || "";
+
+  for (const user of users) {
+    const option = document.createElement("option");
+    option.value = user._id;
+    option.textContent = user.email
+      ? `${user.displayName} (${user.email})`
+      : user.displayName;
+    if (String(user._id) === String(currentOwner)) {
+      option.selected = true;
+    }
+    select.append(option);
+  }
+
+  const knownOwner = users.some(
+    (user) => String(user._id) === String(currentOwner),
+  );
+  if (currentOwner && !knownOwner) {
+    const option = document.createElement("option");
+    option.value = String(currentOwner);
+    option.textContent =
+      duck.owner?.displayName ||
+      duck.owner?.email ||
+      "Current owner";
+    option.selected = true;
+    select.append(option);
+  }
+
+  return select;
 }
 
 function readColors(form) {
@@ -288,14 +321,6 @@ function readColors(form) {
   return colors;
 }
 
-function readSkins(form) {
-  const skins = {};
-  for (const input of form.querySelectorAll("input[data-skin-id]")) {
-    skins[input.dataset.skinId] = input.checked;
-  }
-  return skins;
-}
-
 function readDerpy(form) {
   const input = form.querySelector('input[name="derpy"]');
   return Boolean(input?.checked);
@@ -303,6 +328,10 @@ function readDerpy(form) {
 
 async function openEditor(duck) {
   const token = ++editorToken;
+
+  if (users.length === 0) {
+    await loadUsers();
+  }
 
   editTitle.textContent = `Edit ${duck.name}`;
   editBody.replaceChildren();
@@ -332,6 +361,8 @@ async function openEditor(duck) {
     labelled("Duck name", nameInput),
     labelled("Assembler", assemblerInput),
   );
+
+  const ownerSelect = buildOwnerSelect(duck);
 
   const adjectivesInput = document.createElement("input");
   adjectivesInput.name = "adjectives";
@@ -367,7 +398,7 @@ async function openEditor(duck) {
     el(
       "p",
       "muted",
-      "Updates as you change colors, derpy mode, or skins.",
+      "Skins shown here come from the duck owner's dashboard selections.",
     ),
   );
   const previewEl = el("div", "duck-preview");
@@ -394,43 +425,6 @@ async function openEditor(duck) {
 
   const kindnessInput = buildNumberInput("kindness", duck.stats?.kindness);
 
-  const skinsFieldset = document.createElement("fieldset");
-  skinsFieldset.append(el("legend", "", "Skins"));
-  skinsFieldset.append(
-    el(
-      "p",
-      "muted",
-      "Toggle existing skins, or add a new skin id for this duck.",
-    ),
-  );
-
-  const skinsList = el("div", "skins-list");
-  const knownIds = new Set();
-
-  for (const skin of catalogue) {
-    knownIds.add(skin.id);
-    addSkinRow(skinsList, skin.id, duck.notes?.skins?.[skin.id]);
-  }
-  for (const id of Object.keys(duck.notes?.skins || {})) {
-    if (!knownIds.has(id)) {
-      addSkinRow(skinsList, id, duck.notes?.skins?.[id]);
-    }
-  }
-  skinsFieldset.append(skinsList);
-
-  const skinAddRow = el("div", "skin-add");
-  const newSkinInput = document.createElement("input");
-  newSkinInput.id = "new-skin";
-  newSkinInput.placeholder = "new_skin_id";
-  newSkinInput.setAttribute("aria-label", "New skin id");
-  const addSkinButton = el("button", "secondary", "Add skin");
-  addSkinButton.type = "button";
-  skinAddRow.append(
-    labelled("New skin id", newSkinInput),
-    addSkinButton,
-  );
-  skinsFieldset.append(skinAddRow);
-
   const actions = el("div", "actions");
   const saveButton = el("button", "", "Save");
   saveButton.type = "submit";
@@ -443,6 +437,7 @@ async function openEditor(duck) {
 
   form.append(
     topGrid,
+    labelled("Owner", ownerSelect),
     labelled("Adjectives (comma separated)", adjectivesInput),
     labelled("Bio", bioInput),
     colorsFieldset,
@@ -451,7 +446,6 @@ async function openEditor(duck) {
     labelled("Date", dateInput),
     statsGrid,
     labelled("Kindness", kindnessInput),
-    skinsFieldset,
     actions,
     formStatus,
   );
@@ -463,46 +457,18 @@ async function openEditor(duck) {
   const syncPreview = () => {
     localPreview?.updateColors(readColors(form));
     localPreview?.updateDerpy(readDerpy(form));
-    localPreview?.updateSkins(readSkins(form));
   };
 
   for (const select of form.querySelectorAll(".duck-colors select")) {
     select.addEventListener("change", syncPreview);
   }
   derpyInput.addEventListener("change", syncPreview);
-  skinsList.addEventListener("change", syncPreview);
-
-  addSkinButton.addEventListener("click", () => {
-    const id = newSkinInput.value.trim().toLowerCase();
-    if (!/^[a-z0-9_]{1,40}$/.test(id)) {
-      setEditorStatus(
-        form,
-        "Skin ids must be lowercase letters, numbers, or underscores (max 40).",
-        "error",
-      );
-      return;
-    }
-
-    const existing = Array.from(
-      form.querySelectorAll("input[data-skin-id]"),
-    ).find((input) => input.dataset.skinId === id);
-
-    if (existing) {
-      existing.checked = true;
-    } else {
-      addSkinRow(skinsList, id, true);
-    }
-
-    newSkinInput.value = "";
-    setEditorStatus(form, `${labelFor(id)} enabled.`, "ok");
-    syncPreview();
-  });
 
   try {
     const handle = await createDuckPreview(previewEl, {
       colors: duck.body || {},
       derpy: Boolean(duck.derpy),
-      skins: duck.notes?.skins || {},
+      skins: duckSkins(duck),
     });
 
     if (token !== editorToken) {
@@ -535,6 +501,7 @@ async function openEditor(duck) {
     const payload = {
       name: nameInput.value.trim(),
       assembler: assemblerInput.value.trim(),
+      owner: ownerSelect.value || null,
       adjectives: adjectivesInput.value
         .split(",")
         .map((entry) => entry.trim())
@@ -550,7 +517,6 @@ async function openEditor(duck) {
         intelligence: statValue("intelligence"),
         kindness: statValue("kindness"),
       },
-      notes: { skins: readSkins(form) },
     };
 
     saveButton.disabled = true;
@@ -655,5 +621,5 @@ pageSizeSelect.addEventListener("change", () => {
 
 refreshButton.addEventListener("click", loadDucks);
 
-loadCatalogue();
+void loadUsers();
 loadDucks();

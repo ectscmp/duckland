@@ -7,3 +7,6 @@ SECRET_VALUE=
 SECRET_ID=
 REDIRECT_URI=
 BASE_URL=
+# Optional. Defaults to RAILWAY_VOLUME_MOUNT_PATH, then ./data.
+# Used for skin images now and 3D models later.
+UPLOAD_ROOT=

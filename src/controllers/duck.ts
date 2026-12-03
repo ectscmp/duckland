@@ -3,7 +3,13 @@ import { isValidObjectId } from "mongoose";
 import type { QueryFilter } from "mongoose";
 import type { duckInfo } from "../interfaces/duckInfo.js";
 import { Duck } from "../models/duck.js";
-import { defaultSkinMap, isValidSkinId } from "../constants/skins.js";
+import { User } from "../models/user.js";
+import { getSessionDbUser } from "../middleware/auth.js";
+import {
+  decorateDucksWithOwnersAndSkins,
+  syncUserDuckLists,
+  setDuckOwner,
+} from "../services/userService.js";
 
 type DuckBody = duckInfo;
 
@@ -26,11 +32,6 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-//hack here
 function normalizeDuckRecord(duck: any) {
   if (duck.date instanceof Date) {
     duck.date = duck.date.toISOString();
@@ -38,22 +39,19 @@ function normalizeDuckRecord(duck: any) {
     duck.date = duck.date.$date;
   }
 
-  const notes = isPlainObject(duck.notes) ? duck.notes : {};
-  const skins = isPlainObject(notes.skins) ? notes.skins : {};
-
-  duck.notes = {
-    ...notes,
-    skins: { ...defaultSkinMap(), ...skins },
-  };
-
+  delete duck.notes;
   return duck;
+}
+
+async function prepareDucks(ducks: any[]): Promise<any[]> {
+  const decorated = await decorateDucksWithOwnersAndSkins(ducks);
+  return decorated.map((duck) => normalizeDuckRecord(duck));
 }
 
 async function getAll(_req: Request, res: Response): Promise<void> {
   try {
     const ducks = await Duck.find().lean();
-    //hack here
-    res.status(200).json(ducks.map((d) => normalizeDuckRecord(d)));
+    res.status(200).json(await prepareDucks(ducks));
   } catch (error) {
     console.error("Error getting ducks:", error);
     res.status(500).json({ error: "Could not get ducks." });
@@ -73,8 +71,9 @@ async function getById(req: Request, res: Response): Promise<void> {
       res.status(404).json({ error: "Duck not found." });
       return;
     }
-    //hack here
-    res.status(200).json(normalizeDuckRecord(duck));
+
+    const [prepared] = await prepareDucks([duck]);
+    res.status(200).json(prepared);
   } catch (error) {
     console.error("Error getting duck by id:", error);
     res.status(500).json({ error: "Could not get duck." });
@@ -85,7 +84,10 @@ async function search(req: Request, res: Response): Promise<void> {
   try {
     const q = String(req.query.q ?? "").trim();
     const rawPage = Number.parseInt(String(req.query.page ?? "1"), 10);
-    const rawLimit = Number.parseInt(String(req.query.limit ?? DEFAULT_LIMIT), 10);
+    const rawLimit = Number.parseInt(
+      String(req.query.limit ?? DEFAULT_LIMIT),
+      10,
+    );
     const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
     const limit = Number.isFinite(rawLimit)
       ? Math.min(MAX_LIMIT, Math.max(1, rawLimit))
@@ -98,6 +100,15 @@ async function search(req: Request, res: Response): Promise<void> {
       filter.approved = true;
     } else if (approved === "false") {
       filter.approved = false;
+    }
+
+    const owner = String(req.query.owner ?? "").trim();
+    if (owner) {
+      if (!isValidObjectId(owner)) {
+        res.status(400).json({ error: "Invalid owner id." });
+        return;
+      }
+      filter.owner = owner;
     }
 
     if (q) {
@@ -122,7 +133,7 @@ async function search(req: Request, res: Response): Promise<void> {
             .lean();
 
     res.status(200).json({
-      data: ducks.map((d) => normalizeDuckRecord(d)),
+      data: await prepareDucks(ducks),
       page: safePage,
       limit,
       total,
@@ -139,12 +150,29 @@ async function create(
   res: Response,
 ): Promise<void> {
   try {
-    const body: Partial<DuckBody> = { ...req.body };
-    // Notes are admin-controlled; public submissions must not set them.
+    const user = await getSessionDbUser(req as any);
+    if (!user) {
+      res.status(401).json({ error: "Not signed in." });
+      return;
+    }
+
+    const body: Record<string, unknown> = { ...req.body };
+    delete body.owner;
+    delete body.assembler;
+    delete body.approved;
     delete body.notes;
 
-    const duck = await Duck.create(body);
-    res.status(201).json(duck);
+    const duck = await Duck.create({
+      ...body,
+      assembler: user.displayName,
+      owner: user._id,
+      approved: false,
+    });
+
+    await syncUserDuckLists(user._id);
+
+    const [prepared] = await prepareDucks([duck.toObject()]);
+    res.status(201).json(prepared);
   } catch (error) {
     console.error("Error creating duck:", error);
     res
@@ -164,65 +192,80 @@ async function update(
   }
 
   try {
-    const body: Partial<DuckBody> = { ...req.body };
-    const rawNotes = body.notes as unknown;
+    const existing = await Duck.findById(id).select("owner approved").lean();
+    if (!existing) {
+      res.status(404).json({ error: "Duck not found." });
+      return;
+    }
+
+    const body: Record<string, any> = { ...req.body };
     delete body.notes;
+
+    const ownerProvided = Object.prototype.hasOwnProperty.call(body, "owner");
+    const rawOwner = body.owner;
+    delete body.owner;
+
+    let nextOwner: string | null = existing.owner
+      ? String(existing.owner)
+      : null;
+
+    if (ownerProvided) {
+      if (rawOwner === null || rawOwner === "") {
+        nextOwner = null;
+      } else if (isValidObjectId(rawOwner)) {
+        const ownerExists = await User.exists({ _id: rawOwner });
+        if (!ownerExists) {
+          res.status(400).json({ error: "Owner not found." });
+          return;
+        }
+        nextOwner = String(rawOwner);
+      } else {
+        res.status(400).json({ error: "Invalid owner id." });
+        return;
+      }
+    }
 
     if (body.date) {
       body.date = new Date(body.date);
     }
 
     const setOps: Record<string, unknown> = { ...body };
+    const ownerChanged =
+      ownerProvided && String(existing.owner || "") !== String(nextOwner || "");
 
-    if (rawNotes !== undefined) {
-      if (!isPlainObject(rawNotes)) {
-        res.status(400).json({ error: "notes must be an object." });
-        return;
-      }
-
-      const rawSkins = rawNotes.skins;
-      if (rawSkins !== undefined) {
-        if (!isPlainObject(rawSkins)) {
-          res.status(400).json({ error: "notes.skins must be an object." });
-          return;
-        }
-
-        for (const [skinId, active] of Object.entries(rawSkins)) {
-          if (!isValidSkinId(skinId)) {
-            res.status(400).json({ error: `Invalid skin id: ${skinId}` });
-            return;
-          }
-          if (typeof active !== "boolean") {
-            res.status(400).json({
-              error: `Skin value for ${skinId} must be a boolean.`,
-            });
-            return;
-          }
-          setOps[`notes.skins.${skinId}`] = active;
-        }
-      }
-    }
-
-    if (Object.keys(setOps).length === 0) {
+    if (Object.keys(setOps).length > 0) {
+      await Duck.findByIdAndUpdate(
+        id,
+        { $set: setOps },
+        {
+          returnDocument: "after",
+          runValidators: true,
+        },
+      );
+    } else if (!ownerChanged) {
       res.status(400).json({ error: "No valid fields to update." });
       return;
     }
 
-    const duck = await Duck.findByIdAndUpdate(
-      id,
-      { $set: setOps },
-      {
-        returnDocument: "after",
-        runValidators: true,
-      },
-    ).lean();
+    if (ownerChanged) {
+      await setDuckOwner(id, nextOwner);
+    } else if (
+      Object.prototype.hasOwnProperty.call(body, "approved") ||
+      ownerProvided
+    ) {
+      if (existing.owner) {
+        await syncUserDuckLists(String(existing.owner));
+      }
+    }
 
+    const duck = await Duck.findById(id).lean();
     if (!duck) {
       res.status(404).json({ error: "Duck not found." });
       return;
     }
 
-    res.status(200).json(normalizeDuckRecord(duck));
+    const [prepared] = await prepareDucks([duck]);
+    res.status(200).json(prepared);
   } catch (error) {
     console.error("Error updating duck:", error);
     res
@@ -247,7 +290,15 @@ async function remove(
       res.status(404).json({ error: "Duck not found." });
       return;
     }
-    res.status(200).json({ message: "Duck deleted.", duck });
+
+    if (duck.owner) {
+      await syncUserDuckLists(duck.owner);
+    }
+
+    res.status(200).json({
+      message: "Duck deleted.",
+      duck: normalizeDuckRecord(duck),
+    });
   } catch (error) {
     console.error("Error deleting duck:", error);
     res.status(500).json({ error: "Could not delete duck." });
