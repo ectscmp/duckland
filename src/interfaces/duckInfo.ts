@@ -1,5 +1,14 @@
 import type { Types } from "mongoose";
 
+interface duckSkinNote {
+  skinId: Types.ObjectId;
+  name: string;
+}
+
+interface duckNotes {
+  skins: duckSkinNote[];
+}
+
 interface duckInfo {
   name: string;
   assembler: string;
@@ -11,6 +20,7 @@ interface duckInfo {
   approved: boolean;
   owner?: Types.ObjectId;
   stats: duckStats;
+  notes?: duckNotes;
 }
 
 interface duckStats {
@@ -36,4 +46,6 @@ export {
   type duckStats,
   type duckParts,
   type duckColor,
+  type duckNotes,
+  type duckSkinNote,
 };

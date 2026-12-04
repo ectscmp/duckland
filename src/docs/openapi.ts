@@ -56,8 +56,8 @@ const openApiSpec = {
         required: ["_id", "slug", "name"],
         properties: {
           _id: { type: "string", example: "67c60fce854914bf18568ecb" },
-          slug: { type: "string", example: "luffy_hat" },
-          name: { type: "string", example: "Luffy Hat" },
+          slug: { type: "string", example: "my_skin" },
+          name: { type: "string", example: "My Skin" },
           description: { type: "string" },
           imagePath: { type: "string", example: "skins/images/123-abcd.png" },
           imageMimeType: { type: "string", example: "image/png" },
@@ -68,8 +68,8 @@ const openApiSpec = {
         required: ["_id", "slug", "name"],
         properties: {
           _id: { type: "string", example: "67c60fce854914bf18568ecb" },
-          slug: { type: "string", example: "luffy_hat" },
-          name: { type: "string", example: "Luffy Hat" },
+          slug: { type: "string", example: "my_skin" },
+          name: { type: "string", example: "My Skin" },
           description: { type: "string" },
           imagePath: { type: "string" },
           imageMimeType: { type: "string" },
@@ -101,19 +101,26 @@ const openApiSpec = {
             type: "array",
             items: { $ref: "#/components/schemas/SkinSummary" },
           },
-          duck_skins: {
-            type: "array",
-            items: {
-              type: "object",
-              required: ["duck", "skins"],
-              properties: {
-                duck: { type: "string" },
-                skins: { type: "array", items: { type: "string" } },
-              },
-            },
-          },
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      DuckSkinNote: {
+        type: "object",
+        required: ["skinId", "name"],
+        properties: {
+          skinId: { type: "string", example: "67c60fce854914bf18568ecb" },
+          name: { type: "string", example: "My Skin" },
+        },
+      },
+      DuckNotes: {
+        type: "object",
+        required: ["skins"],
+        properties: {
+          skins: {
+            type: "array",
+            items: { $ref: "#/components/schemas/DuckSkinNote" },
+          },
         },
       },
       Duck: {
@@ -128,6 +135,7 @@ const openApiSpec = {
           "date",
           "approved",
           "stats",
+          "notes",
         ],
         properties: {
           _id: { type: "string", example: "67c60fce854914bf18568eca" },
@@ -155,6 +163,11 @@ const openApiSpec = {
           skins: {
             type: "array",
             items: { $ref: "#/components/schemas/SkinSummary" },
+          },
+          notes: {
+            allOf: [{ $ref: "#/components/schemas/DuckNotes" }],
+            description:
+              "The duck's stored active skins, kept in notes.skins.",
           },
         },
       },
@@ -211,7 +224,8 @@ const openApiSpec = {
         summary: "Get all ducks",
         responses: {
           200: {
-            description: "All ducks with owner and effective skins",
+            description:
+              "All ducks with owner and active skins stored in notes.skins",
             content: {
               "application/json": {
                 schema: {
@@ -555,7 +569,8 @@ const openApiSpec = {
         summary: "Get the signed-in user's ducks",
         responses: {
           200: {
-            description: "Owned ducks with effective skins",
+            description:
+              "Owned ducks with active skins stored in notes.skins",
             content: {
               "application/json": {
                 schema: {
@@ -647,6 +662,7 @@ const openApiSpec = {
                       type: "array",
                       items: { $ref: "#/components/schemas/SkinSummary" },
                     },
+                    notes: { $ref: "#/components/schemas/DuckNotes" },
                   },
                 },
               },
@@ -963,8 +979,8 @@ const openApiSpec = {
                 type: "object",
                 required: ["slug", "name"],
                 properties: {
-                  slug: { type: "string", example: "luffy_hat" },
-                  name: { type: "string", example: "Luffy Hat" },
+                  slug: { type: "string", example: "my_skin" },
+                  name: { type: "string", example: "My Skin" },
                   description: { type: "string" },
                   image: {
                     type: "string",

@@ -1,13 +1,5 @@
 import { model, Schema } from "mongoose";
-import type { duckSkinAssignment, userInfo } from "../interfaces/userInfo.js";
-
-const duckSkinAssignmentSchema: Schema<duckSkinAssignment> = new Schema(
-  {
-    duck: { type: Schema.Types.ObjectId, ref: "Duck", required: true },
-    skins: [{ type: Schema.Types.ObjectId, ref: "Skin" }],
-  },
-  { _id: false },
-);
+import type { userInfo } from "../interfaces/userInfo.js";
 
 const userSchema: Schema<userInfo> = new Schema(
   {
@@ -24,7 +16,6 @@ const userSchema: Schema<userInfo> = new Schema(
     active_ducks: [{ type: Schema.Types.ObjectId, ref: "Duck" }],
     pending_ducks: [{ type: Schema.Types.ObjectId, ref: "Duck" }],
     skins: [{ type: Schema.Types.ObjectId, ref: "Skin" }],
-    duck_skins: { type: [duckSkinAssignmentSchema], default: [] },
   },
   { timestamps: true },
 );

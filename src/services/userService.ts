@@ -53,7 +53,6 @@ async function ensureUserFromAccount(account: AccountLike | null | undefined) {
       active_ducks: [],
       pending_ducks: [],
       skins: [],
-      duck_skins: [],
     },
   };
 
@@ -105,7 +104,6 @@ async function claimOrphanDucksForUser(user: {
       },
       {
         $set: { owner: user._id },
-        $unset: { notes: "" },
       },
     );
   }
@@ -116,22 +114,14 @@ async function claimOrphanDucksForUser(user: {
 async function syncUserDuckLists(
   userId: Types.ObjectId | string,
 ): Promise<void> {
-  const [ducks, user] = await Promise.all([
-    Duck.find({ owner: userId }).select("_id approved").lean(),
-    User.findById(userId).select("duck_skins skins").lean(),
-  ]);
-
-  if (!user) {
-    return;
-  }
+  const ducks = await Duck.find({ owner: userId })
+    .select("_id approved")
+    .lean();
 
   const active: Types.ObjectId[] = [];
   const pending: Types.ObjectId[] = [];
-  const ownedIds = new Set<string>();
 
   for (const duck of ducks) {
-    const id = String(duck._id);
-    ownedIds.add(id);
     if (duck.approved) {
       active.push(duck._id);
     } else {
@@ -139,50 +129,34 @@ async function syncUserDuckLists(
     }
   }
 
-  const assignments = (user.duck_skins || [])
-    .filter((assignment) => ownedIds.has(String(assignment.duck)))
-    .map((assignment) => {
-      const available = new Set((user.skins || []).map((id) => String(id)));
-      return {
-        duck: assignment.duck,
-        skins: (assignment.skins || []).filter((skinId) =>
-          available.has(String(skinId)),
-        ),
-      };
-    })
-    .filter((assignment) => assignment.skins.length > 0);
-
   await User.updateOne(
     { _id: userId },
     {
       $set: {
         active_ducks: active,
         pending_ducks: pending,
-        duck_skins: assignments,
       },
     },
   );
 }
 
-async function clearDuckLoadout(
-  userId: Types.ObjectId | string | null | undefined,
+async function clearDuckSkins(
   duckId: Types.ObjectId | string,
+  currentNotes?: unknown,
 ): Promise<void> {
-  if (!userId) {
-    return;
-  }
+  const notes =
+    currentNotes && typeof currentNotes === "object"
+      ? { ...(currentNotes as Record<string, unknown>), skins: [] }
+      : { skins: [] };
 
-  await User.updateOne(
-    { _id: userId },
-    { $pull: { duck_skins: { duck: duckId } } },
-  );
+  await Duck.updateOne({ _id: duckId }, { $set: { notes } });
 }
 
 async function setDuckOwner(
   duckId: Types.ObjectId | string,
   newOwnerId: Types.ObjectId | string | null,
 ): Promise<void> {
-  const duck = await Duck.findById(duckId).select("owner").lean();
+  const duck = await Duck.findById(duckId).select("owner notes").lean();
   if (!duck) {
     return;
   }
@@ -198,7 +172,7 @@ async function setDuckOwner(
   }
 
   if (oldOwnerId) {
-    await clearDuckLoadout(oldOwnerId, duckId);
+    await clearDuckSkins(duckId, duck.notes);
   }
 
   await Duck.updateOne(
@@ -212,6 +186,18 @@ async function setDuckOwner(
   if (nextOwnerId) {
     await syncUserDuckLists(nextOwnerId);
   }
+}
+
+function noteSkinId(note: unknown): string {
+  if (typeof note === "string") {
+    return String(note);
+  }
+  return String((note as any)?.skinId ?? (note as any)?._id ?? "");
+}
+
+function duckNoteSkins(duck: any): any[] {
+  const skins = duck?.notes?.skins;
+  return Array.isArray(skins) ? skins : [];
 }
 
 async function decorateDucksWithOwnersAndSkins(
@@ -228,20 +214,18 @@ async function decorateDucksWithOwnersAndSkins(
     ownerIds.size === 0
       ? []
       : await User.find({ _id: { $in: [...ownerIds] } })
-          .select("displayName email duck_skins")
+          .select("displayName email")
           .lean();
 
   const usersById = new Map(users.map((user) => [String(user._id), user]));
 
   const skinIds = new Set<string>();
   for (const duck of ducks) {
-    const ownerId = duck.owner ? String(duck.owner._id || duck.owner) : "";
-    const owner = usersById.get(ownerId);
-    const assignment = owner?.duck_skins?.find(
-      (entry: any) => String(entry.duck) === String(duck._id),
-    );
-    for (const skinId of assignment?.skins || []) {
-      skinIds.add(String(skinId));
+    for (const note of duckNoteSkins(duck)) {
+      const id = noteSkinId(note);
+      if (id) {
+        skinIds.add(id);
+      }
     }
   }
 
@@ -256,26 +240,46 @@ async function decorateDucksWithOwnersAndSkins(
   return ducks.map((duck) => {
     const ownerId = duck.owner ? String(duck.owner._id || duck.owner) : "";
     const owner = usersById.get(ownerId);
-    const assignment = owner?.duck_skins?.find(
-      (entry: any) => String(entry.duck) === String(duck._id),
-    );
 
-    const effectiveSkins = (assignment?.skins || [])
-      .map((skinId: unknown) => skinsById.get(String(skinId)))
-      .filter(Boolean)
-      .map((skin: any) => ({
-        _id: skin._id,
-        slug: skin.slug,
-        name: skin.name,
-        description: skin.description,
-        imagePath: skin.imagePath,
-        imageMimeType: skin.imageMimeType,
-      }));
+    const effectiveSkins = duckNoteSkins(duck)
+      .map((note) => {
+        const id = noteSkinId(note);
+        const skin = skinsById.get(id);
 
-    delete duck.notes;
+        if (skin) {
+          return {
+            _id: skin._id,
+            slug: skin.slug,
+            name: skin.name,
+            description: skin.description,
+            imagePath: skin.imagePath,
+            imageMimeType: skin.imageMimeType,
+          };
+        }
+
+        if (typeof note === "object" && note?.name) {
+          return {
+            _id: note.skinId ?? note._id ?? null,
+            slug: "",
+            name: note.name,
+            description: "",
+            imagePath: "",
+            imageMimeType: "",
+          };
+        }
+
+        return null;
+      })
+      .filter(Boolean);
+
+    const notes =
+      duck.notes && typeof duck.notes === "object"
+        ? { ...duck.notes, skins: duckNoteSkins(duck) }
+        : { skins: [] };
 
     return {
       ...duck,
+      notes,
       owner: owner
         ? {
             _id: owner._id,
@@ -291,7 +295,7 @@ async function decorateDucksWithOwnersAndSkins(
 async function getEffectiveSkinsForDuck(
   duckId: Types.ObjectId | string,
 ): Promise<any[]> {
-  const duck = await Duck.findById(duckId).select("_id owner").lean();
+  const duck = await Duck.findById(duckId).select("_id owner notes").lean();
   if (!duck) {
     return [];
   }
@@ -305,7 +309,7 @@ export {
   ensureUserFromAccount,
   claimOrphanDucksForUser,
   syncUserDuckLists,
-  clearDuckLoadout,
+  clearDuckSkins,
   setDuckOwner,
   decorateDucksWithOwnersAndSkins,
   getEffectiveSkinsForDuck,

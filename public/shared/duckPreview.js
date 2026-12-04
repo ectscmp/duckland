@@ -111,278 +111,9 @@ function applyColorsAndDerpy(root, colors, derpy) {
   });
 }
 
-const SKIN_ORDER = ["luffy_hat", "darth_vader", "santa_hat"];
-const SKIN_SHAPES = ["cone", "dome", "box"];
-
-function normalizeSkinIds(skins) {
-  if (Array.isArray(skins)) {
-    return skins
-      .map((entry) => (typeof entry === "string" ? entry : entry?.slug))
-      .filter(Boolean);
-  }
-
-  if (skins && typeof skins === "object") {
-    return Object.entries(skins)
-      .filter(([, enabled]) => enabled)
-      .map(([id]) => id);
-  }
-
-  return [];
-}
-
-function hashString(value) {
-  let hash = 0;
-  const text = String(value || "");
-  for (let index = 0; index < text.length; index += 1) {
-    hash = (hash * 31 + text.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash);
-}
-
-function skinMaterial(color) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.72,
-    metalness: 0.05,
-  });
-}
-
-function buildStrawHat() {
-  const group = new THREE.Group();
-
-  const brim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.95, 0.95, 0.06, 32),
-    skinMaterial("#e2b64b"),
-  );
-  brim.position.y = 0.03;
-
-  const crown = new THREE.Mesh(
-    new THREE.ConeGeometry(0.56, 0.44, 24),
-    skinMaterial("#eac45c"),
-  );
-  crown.position.y = 0.28;
-
-  const band = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.58, 0.58, 0.09, 24),
-    skinMaterial("#b4232c"),
-  );
-  band.position.y = 0.12;
-
-  group.add(brim, crown, band);
-  return group;
-}
-
-function buildVaderHelmet() {
-  const group = new THREE.Group();
-
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.62, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2),
-    skinMaterial("#151515"),
-  );
-  dome.position.y = 0.06;
-
-  const flare = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.62, 0.72, 0.18, 28),
-    skinMaterial("#0f0f0f"),
-  );
-  flare.position.y = 0.04;
-
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.52, 0.12, 0.16),
-    skinMaterial("#2b2b2b"),
-  );
-  visor.position.set(0, 0.3, 0.5);
-
-  group.add(flare, dome, visor);
-  return group;
-}
-
-function buildSantaHat() {
-  const group = new THREE.Group();
-
-  const brim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.7, 0.7, 0.16, 28),
-    skinMaterial("#f8fafc"),
-  );
-  brim.position.y = 0.08;
-
-  const cone = new THREE.Mesh(
-    new THREE.ConeGeometry(0.6, 0.92, 24),
-    skinMaterial("#c81e2b"),
-  );
-  cone.position.y = 0.54;
-
-  const pompom = new THREE.Mesh(
-    new THREE.SphereGeometry(0.17, 18, 14),
-    skinMaterial("#ffffff"),
-  );
-  pompom.position.y = 1.02;
-
-  group.add(brim, cone, pompom);
-  return group;
-}
-
-function buildFallbackSkin(id) {
-  const hash = hashString(id);
-  const shape = SKIN_SHAPES[hash % SKIN_SHAPES.length];
-  const color = new THREE.Color().setHSL((hash % 360) / 360, 0.65, 0.5);
-  const group = new THREE.Group();
-
-  if (shape === "dome") {
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.62, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2),
-      skinMaterial(color),
-    );
-    dome.position.y = 0.05;
-    group.add(dome);
-  } else if (shape === "box") {
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(1.05, 0.5, 1.05),
-      skinMaterial(color),
-    );
-    box.position.y = 0.25;
-    group.add(box);
-  } else {
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(0.62, 0.8, 24),
-      skinMaterial(color),
-    );
-    cone.position.y = 0.4;
-    group.add(cone);
-  }
-
-  return group;
-}
-
-function buildSkin(id, scale) {
-  let group;
-
-  if (id === "luffy_hat") {
-    group = buildStrawHat();
-  } else if (id === "darth_vader") {
-    group = buildVaderHelmet();
-  } else if (id === "santa_hat") {
-    group = buildSantaHat();
-  } else {
-    group = buildFallbackSkin(id);
-  }
-
-  group.scale.setScalar(scale);
-  return group;
-}
-
-function computeSkinAnchor(duckRig) {
-  duckRig.updateMatrixWorld(true);
-
-  const bounds = new THREE.Box3();
-  let found = false;
-
-  duckRig.traverse((node) => {
-    if (!node.isMesh) {
-      return;
-    }
-    if (!normalizeName(node.name).includes("head")) {
-      return;
-    }
-    bounds.expandByObject(node);
-    found = true;
-  });
-
-  if (!found || bounds.isEmpty()) {
-    return null;
-  }
-
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  bounds.getSize(size);
-  bounds.getCenter(center);
-
-  // The skin group is attached to duckRig, so the anchor and scale must be in
-  // duckRig-local units. The bounds above are world-space, and duckRig applies
-  // its own fit-scale to children, so convert back through the rig transform.
-  const localTop = duckRig.worldToLocal(
-    new THREE.Vector3(center.x, bounds.max.y, center.z),
-  );
-
-  const worldScale = new THREE.Vector3();
-  duckRig.getWorldScale(worldScale);
-  const rigScale = Math.max(worldScale.x, worldScale.y, worldScale.z) || 1;
-
-  return {
-    x: localTop.x,
-    y: localTop.y,
-    z: localTop.z,
-    radius: (Math.max(size.x, size.z) * 0.5) / rigScale,
-  };
-}
-
-function disposeSkinGroup(group) {
-  group.traverse((node) => {
-    if (!node.isMesh) {
-      return;
-    }
-    if (node.geometry) {
-      node.geometry.dispose();
-    }
-    asArray(node.material).forEach((material) => material.dispose());
-  });
-}
-
-function applySkins(duckRig, skins) {
-  const existing = duckRig.getObjectByName("__duck_skins");
-  if (existing) {
-    duckRig.remove(existing);
-    disposeSkinGroup(existing);
-  }
-
-  const active = normalizeSkinIds(skins);
-
-  if (active.length === 0) {
-    return;
-  }
-
-  const anchor = duckRig.userData.skinAnchor;
-  if (!anchor) {
-    return;
-  }
-
-  active.sort((left, right) => {
-    const leftIndex = SKIN_ORDER.indexOf(left);
-    const rightIndex = SKIN_ORDER.indexOf(right);
-    const leftRank = leftIndex === -1 ? SKIN_ORDER.length : leftIndex;
-    const rightRank = rightIndex === -1 ? SKIN_ORDER.length : rightIndex;
-    return leftRank - rightRank || left.localeCompare(right);
-  });
-
-  const group = new THREE.Group();
-  group.name = "__duck_skins";
-
-  const scale = anchor.radius * 1.3;
-  const sink = anchor.radius * 0.18;
-  group.position.set(anchor.x, anchor.y - sink, anchor.z);
-
-  active.forEach((id, index) => {
-    const skin = buildSkin(id, scale);
-    skin.position.y = index * scale * 0.55;
-    skin.traverse((node) => {
-      if (node.isMesh) {
-        node.userData.isSkinMesh = true;
-      }
-    });
-    group.add(skin);
-  });
-
-  duckRig.add(group);
-}
-
 function disposeDuckRig(duckRig) {
-  const skins = duckRig.getObjectByName("__duck_skins");
-  if (skins) {
-    disposeSkinGroup(skins);
-  }
-
   duckRig.traverse((node) => {
-    if (!node.isMesh || node.userData.isSkinMesh) {
+    if (!node.isMesh) {
       return;
     }
     asArray(node.material).forEach((material) => material.dispose());
@@ -642,10 +373,7 @@ async function createDuckModel(options = {}) {
     };
   }
 
-  duckRig.userData.skinAnchor = computeSkinAnchor(duckRig);
-
   applyColorsAndDerpy(duckRig, options.colors || {}, options.derpy);
-  applySkins(duckRig, options.skins || {});
 
   return duckRig;
 }
@@ -657,7 +385,6 @@ export async function createDuckPreview(container, options = {}) {
 
   options.colors = options.colors || {};
   options.derpy = Boolean(options.derpy);
-  options.skins = options.skins || {};
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#f8fafc");
@@ -730,17 +457,6 @@ export async function createDuckPreview(container, options = {}) {
     updateDerpy(derpy) {
       options.derpy = Boolean(derpy);
       applyColorsAndDerpy(duckRig, options.colors, options.derpy);
-    },
-    updateSkins(nextSkins) {
-      options.skins = nextSkins || {};
-      applySkins(duckRig, options.skins);
-
-      const rotation = spinPivot.rotation.y;
-      spinPivot.rotation.y = 0;
-      spinPivot.updateMatrixWorld(true);
-      framingSphere = computeFramingSphere(duckRig);
-      spinPivot.rotation.y = rotation;
-      frameCameraToSphere(camera, framingSphere);
     },
     dispose() {
       if (rafId) {

@@ -114,7 +114,7 @@ function openEditor(skin) {
   const slugInput = document.createElement("input");
   slugInput.name = "slug";
   slugInput.required = true;
-  slugInput.placeholder = "luffy_hat";
+  slugInput.placeholder = "my_skin";
   slugInput.value = skin?.slug || "";
   slugInput.disabled = isEdit;
 
