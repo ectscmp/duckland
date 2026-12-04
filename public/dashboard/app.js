@@ -81,9 +81,17 @@ function renderCard(duck) {
     `S: ${stats.strength ?? "-"} | H: ${stats.health ?? "-"} | I: ${stats.intelligence ?? "-"} | F: ${stats.focus ?? "-"} | K: ${stats.kindness ?? "-"}`,
   );
 
+  const skinSource = Array.isArray(duck.skins)
+    ? duck.skins
+    : Array.isArray(duck.notes?.skins)
+      ? duck.notes.skins
+      : [];
+
   const selected = new Set(
-    (Array.isArray(duck.skins) ? duck.skins : [])
-      .map((skin) => (typeof skin === "string" ? skin : skin._id))
+    skinSource
+      .map((skin) =>
+        typeof skin === "string" ? skin : skin._id || skin.skinId,
+      )
       .filter(Boolean)
       .map(String),
   );

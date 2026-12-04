@@ -25,26 +25,11 @@ function hashString(value) {
   return Math.abs(hash);
 }
 
-function skinSlugs(duck) {
-  if (Array.isArray(duck.skins)) {
-    return duck.skins
-      .map((entry) => (typeof entry === "string" ? entry : entry?.slug))
-      .filter(Boolean)
-      .sort();
-  }
-
-  return Object.entries(duck.notes?.skins || {})
-    .filter(([, enabled]) => enabled)
-    .map(([id]) => id)
-    .sort();
-}
-
 function appearanceKey(duck) {
   return JSON.stringify({
     id: duck._id,
     colors: duck.body || {},
     derpy: Boolean(duck.derpy),
-    skins: skinSlugs(duck),
   });
 }
 
@@ -105,7 +90,6 @@ async function renderThumbnail(duck) {
   const model = await createDuckModel({
     colors: duck.body || {},
     derpy: Boolean(duck.derpy),
-    skins: duck.skins || [],
   });
 
   pivot.add(model);

@@ -39,7 +39,6 @@ function normalizeDuckRecord(duck: any) {
     duck.date = duck.date.$date;
   }
 
-  delete duck.notes;
   return duck;
 }
 
@@ -167,6 +166,7 @@ async function create(
       assembler: user.displayName,
       owner: user._id,
       approved: false,
+      notes: { skins: [] },
     });
 
     await syncUserDuckLists(user._id);
