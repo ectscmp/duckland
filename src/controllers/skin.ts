@@ -6,6 +6,7 @@ import {
   uploadedFileRelativePath,
 } from "../lib/uploads.js";
 import { Skin } from "../models/skin.js";
+import { Duck } from "../models/duck.js";
 import { User } from "../models/user.js";
 
 async function list(_req: Request, res: Response): Promise<void> {
@@ -101,6 +102,7 @@ async function update(req: Request, res: Response): Promise<void> {
     }
 
     const name = req.body.name;
+    const previousName = skin.name;
     if (name !== undefined) {
       const trimmed = String(name).trim();
       if (!trimmed) {
@@ -128,6 +130,14 @@ async function update(req: Request, res: Response): Promise<void> {
 
     await skin.save();
 
+    if (skin.name !== previousName) {
+      await Duck.updateMany(
+        { "notes.skins.skinId": skin._id },
+        { $set: { "notes.skins.$[entry].name": skin.name } },
+        { arrayFilters: [{ "entry.skinId": skin._id }] },
+      );
+    }
+
     if (oldImagePath && oldImagePath !== skin.imagePath) {
       await deleteUploadFile(oldImagePath);
     }
@@ -144,7 +154,7 @@ async function update(req: Request, res: Response): Promise<void> {
 }
 
 async function remove(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
+  const id = String(req.params.id || "");
   if (!isValidObjectId(id)) {
     res.status(400).json({ error: "Invalid skin id." });
     return;
@@ -157,30 +167,15 @@ async function remove(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const users = await User.find({
-      $or: [{ skins: id }, { "duck_skins.skins": id }],
-    } as any)
-      .select("skins duck_skins")
-      .lean();
+    await User.updateMany(
+      { skins: id },
+      { $pull: { skins: id } },
+    );
 
-    for (const user of users) {
-      const skins = (user.skins || []).filter(
-        (skinId) => String(skinId) !== String(id),
-      );
-      const duckSkins = (user.duck_skins || [])
-        .map((assignment) => ({
-          duck: assignment.duck,
-          skins: (assignment.skins || []).filter(
-            (skinId) => String(skinId) !== String(id),
-          ),
-        }))
-        .filter((assignment) => assignment.skins.length > 0);
-
-      await User.updateOne(
-        { _id: user._id },
-        { $set: { skins, duck_skins: duckSkins } },
-      );
-    }
+    await Duck.updateMany(
+      { "notes.skins.skinId": id },
+      { $pull: { "notes.skins": { skinId: id } } },
+    );
 
     await deleteUploadFile(skin.imagePath);
     await deleteUploadFile(skin.modelPath);

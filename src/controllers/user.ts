@@ -109,7 +109,7 @@ async function setMyDuckSkins(
   }
 
   const duck = await Duck.findOne({ _id: duckId, owner: user._id })
-    .select("_id")
+    .select("_id notes")
     .lean();
   if (!duck) {
     res.status(404).json({ error: "Duck not found." });
@@ -134,24 +134,37 @@ async function setMyDuckSkins(
     return;
   }
 
-  const index = user.duck_skins.findIndex(
-    (entry) => String(entry.duck) === duckId,
+  const skinDocs =
+    requested.length === 0
+      ? []
+      : await Skin.find({ _id: { $in: requested } })
+          .select("_id name")
+          .lean();
+  const skinsById = new Map(
+    skinDocs.map((skin) => [String(skin._id), skin]),
   );
 
-  if (requested.length === 0) {
-    if (index >= 0) {
-      user.duck_skins.splice(index, 1);
-    }
-  } else if (index >= 0) {
-    user.duck_skins[index]!.skins = requested as any;
-  } else {
-    user.duck_skins.push({ duck: duckId as any, skins: requested as any });
+  if (skinDocs.length !== requested.length) {
+    res.status(400).json({ error: "One or more skins do not exist." });
+    return;
   }
 
-  await user.save();
+  const notes = requested.map((id) => ({
+    skinId: new Types.ObjectId(id),
+    name: skinsById.get(id)!.name,
+  }));
+
+  const existingNotes =
+    duck.notes && typeof duck.notes === "object" ? duck.notes : {};
+
+  await Duck.updateOne(
+    { _id: duckId },
+    { $set: { notes: { ...existingNotes, skins: notes } } },
+  );
 
   res.status(200).json({
     duckId,
+    notes: { skins: notes },
     skins: await getEffectiveSkinsForDuck(duckId),
   });
 }
@@ -248,7 +261,7 @@ async function getUser(req: Request, res: Response): Promise<void> {
 }
 
 async function updateUser(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
+  const id = String(req.params.id || "");
   if (!isValidObjectId(id)) {
     res.status(400).json({ error: "Invalid user id." });
     return;
@@ -282,16 +295,37 @@ async function updateUser(req: Request, res: Response): Promise<void> {
 
     const allowed = new Set(requested);
     user.skins = requested as any;
-    user.duck_skins = (user.duck_skins || [])
-      .map((assignment) => ({
-        duck: assignment.duck,
-        skins: (assignment.skins || []).filter((skinId) =>
-          allowed.has(String(skinId)),
-        ),
-      }))
-      .filter((assignment) => assignment.skins.length > 0) as any;
-
     await user.save();
+
+    const ownedDucks = await Duck.find({ owner: id })
+      .select("_id notes")
+      .lean();
+    const updates = [];
+
+    for (const duck of ownedDucks) {
+      const current = Array.isArray(duck.notes?.skins)
+        ? duck.notes.skins
+        : [];
+      const kept = current.filter((note: any) =>
+        allowed.has(String(note?.skinId ?? note?._id ?? note)),
+      );
+      if (kept.length !== current.length) {
+        const existingNotes =
+          duck.notes && typeof duck.notes === "object" ? duck.notes : {};
+        updates.push({
+          updateOne: {
+            filter: { _id: duck._id },
+            update: {
+              $set: { notes: { ...existingNotes, skins: kept } },
+            },
+          },
+        });
+      }
+    }
+
+    if (updates.length > 0) {
+      await Duck.bulkWrite(updates);
+    }
 
     const populated = await User.findById(id)
       .populate("skins", "_id slug name description imagePath")
@@ -344,7 +378,12 @@ async function deleteUser(req: Request, res: Response): Promise<void> {
 
         await Duck.updateMany(
           { owner: ownerId },
-          { $set: { owner: new Types.ObjectId(reassignTo) } },
+          {
+            $set: {
+              owner: new Types.ObjectId(reassignTo),
+              notes: { skins: [] },
+            },
+          },
         );
         await syncUserDuckLists(reassignTo);
       } else {

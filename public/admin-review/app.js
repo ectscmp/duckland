@@ -395,11 +395,7 @@ async function openEditor(duck) {
   previewShell.setAttribute("aria-label", "Duck preview");
   previewShell.append(
     el("h2", "", "3D Preview"),
-    el(
-      "p",
-      "muted",
-      "Skins shown here come from the duck owner's dashboard selections.",
-    ),
+    el("p", "muted", "The 3D preview shows the duck only."),
   );
   const previewEl = el("div", "duck-preview");
   previewEl.setAttribute("role", "img");
@@ -468,7 +464,6 @@ async function openEditor(duck) {
     const handle = await createDuckPreview(previewEl, {
       colors: duck.body || {},
       derpy: Boolean(duck.derpy),
-      skins: duckSkins(duck),
     });
 
     if (token !== editorToken) {

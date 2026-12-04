@@ -1,8 +1,4 @@
 import { MongoClient } from "mongodb";
-import {
-  DEFAULT_SKINS,
-  defaultSkinMap,
-} from "../src/constants/skins.ts";
 
 const ALLOWED = new Set(["prod", "dev"]);
 
@@ -25,28 +21,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function buildMissingUpdate(doc: Record<string, unknown>): Record<string, unknown> {
-  const set: Record<string, unknown> = {};
+function buildNotesUpdate(
+  doc: Record<string, unknown>,
+): Record<string, unknown> | null {
   const notes = doc.notes;
-
-  if (!isPlainObject(notes)) {
-    set.notes = { skins: defaultSkinMap() };
-    return set;
+  if (isPlainObject(notes) && Array.isArray(notes.skins)) {
+    return null;
   }
 
-  const skins = notes.skins;
-  if (!isPlainObject(skins)) {
-    set["notes.skins"] = defaultSkinMap();
-    return set;
-  }
-
-  for (const id of DEFAULT_SKINS) {
-    if (!(id in skins)) {
-      set[`notes.skins.${id}`] = false;
-    }
-  }
-
-  return set;
+  return {
+    ...(isPlainObject(notes) ? notes : {}),
+    skins: [],
+  };
 }
 
 async function main(): Promise<void> {
@@ -72,8 +58,10 @@ async function main(): Promise<void> {
 
     console.log(`Database: ${dbName}`);
     console.log(`Ducks:    ${total}`);
-    console.log(`Mode:     ${dryRun ? "dry run" : "apply"}`);
-    console.log(`Skins:    ${DEFAULT_SKINS.join(", ")}\n`);
+    console.log(`Mode:     ${dryRun ? "dry run" : "apply"}\n`);
+    console.log(
+      "This only initializes notes.skins arrays. It does not migrate legacy user.duck_skins; use the app migration script for that.\n",
+    );
 
     let processed = 0;
     let modified = 0;
@@ -83,16 +71,16 @@ async function main(): Promise<void> {
     for await (const doc of cursor) {
       processed += 1;
 
-      const set = buildMissingUpdate(doc as Record<string, unknown>);
-      if (Object.keys(set).length === 0) continue;
+      const notes = buildNotesUpdate(doc as Record<string, unknown>);
+      if (!notes) continue;
 
       modified += 1;
       if (examples.length < 3) {
-        examples.push({ _id: doc._id, set });
+        examples.push({ _id: doc._id, notes });
       }
 
       if (!dryRun) {
-        await ducks.updateOne({ _id: doc._id }, { $set: set });
+        await ducks.updateOne({ _id: doc._id }, { $set: { notes } });
       }
     }
 
