@@ -1,7 +1,14 @@
 import type { Types } from "mongoose";
 import { Duck } from "../models/duck.js";
-import { Skin } from "../models/skin.js";
 import { User } from "../models/user.js";
+import {
+  getSkinDocsByIds,
+  normalizeDuckSkin,
+  normalizeNotes,
+  normalizeUserInventory,
+  serializeEquippedSkin,
+  serializeInventory,
+} from "./skinInventoryService.js";
 
 interface AccountLike {
   username?: string;
@@ -144,12 +151,12 @@ async function clearDuckSkins(
   duckId: Types.ObjectId | string,
   currentNotes?: unknown,
 ): Promise<void> {
-  const notes =
-    currentNotes && typeof currentNotes === "object"
-      ? { ...(currentNotes as Record<string, unknown>), skins: [] }
-      : { skins: [] };
+  const notes = normalizeNotes(currentNotes);
 
-  await Duck.updateOne({ _id: duckId }, { $set: { notes } });
+  await Duck.updateOne(
+    { _id: duckId },
+    { $set: { skin_equiped: null, notes } },
+  );
 }
 
 async function setDuckOwner(
@@ -188,18 +195,6 @@ async function setDuckOwner(
   }
 }
 
-function noteSkinId(note: unknown): string {
-  if (typeof note === "string") {
-    return String(note);
-  }
-  return String((note as any)?.skinId ?? (note as any)?._id ?? "");
-}
-
-function duckNoteSkins(duck: any): any[] {
-  const skins = duck?.notes?.skins;
-  return Array.isArray(skins) ? skins : [];
-}
-
 async function decorateDucksWithOwnersAndSkins(
   ducks: any[],
 ): Promise<any[]> {
@@ -214,68 +209,45 @@ async function decorateDucksWithOwnersAndSkins(
     ownerIds.size === 0
       ? []
       : await User.find({ _id: { $in: [...ownerIds] } })
-          .select("displayName email")
+          .select("displayName email skins")
           .lean();
 
   const usersById = new Map(users.map((user) => [String(user._id), user]));
-
+  const inventoryByUser = new Map<string, ReturnType<typeof normalizeUserInventory>>();
   const skinIds = new Set<string>();
-  for (const duck of ducks) {
-    for (const note of duckNoteSkins(duck)) {
-      const id = noteSkinId(note);
-      if (id) {
-        skinIds.add(id);
-      }
+
+  for (const user of users) {
+    const inventory = normalizeUserInventory(
+      (user as { skins?: unknown }).skins,
+    );
+    inventoryByUser.set(String(user._id), inventory);
+
+    for (const entry of inventory) {
+      skinIds.add(String(entry.skin_id));
     }
   }
 
-  const skins =
-    skinIds.size === 0
-      ? []
-      : await Skin.find({ _id: { $in: [...skinIds] } })
-          .select("_id slug name description imagePath imageMimeType")
-          .lean();
-  const skinsById = new Map(skins.map((skin) => [String(skin._id), skin]));
+  for (const duck of ducks) {
+    const entry = normalizeDuckSkin(duck.skin_equiped);
+    if (entry) {
+      skinIds.add(String(entry.skin_id));
+    }
+  }
+
+  const skinsById = await getSkinDocsByIds([...skinIds]);
 
   return ducks.map((duck) => {
     const ownerId = duck.owner ? String(duck.owner._id || duck.owner) : "";
     const owner = usersById.get(ownerId);
+    const inventory = inventoryByUser.get(ownerId) ?? [];
 
-    const effectiveSkins = duckNoteSkins(duck)
-      .map((note) => {
-        const id = noteSkinId(note);
-        const skin = skinsById.get(id);
+    const equipped = serializeEquippedSkin(
+      normalizeDuckSkin(duck.skin_equiped),
+      skinsById,
+    );
+    const available = serializeInventory(inventory, skinsById);
 
-        if (skin) {
-          return {
-            _id: skin._id,
-            slug: skin.slug,
-            name: skin.name,
-            description: skin.description,
-            imagePath: skin.imagePath,
-            imageMimeType: skin.imageMimeType,
-          };
-        }
-
-        if (typeof note === "object" && note?.name) {
-          return {
-            _id: note.skinId ?? note._id ?? null,
-            slug: "",
-            name: note.name,
-            description: "",
-            imagePath: "",
-            imageMimeType: "",
-          };
-        }
-
-        return null;
-      })
-      .filter(Boolean);
-
-    const notes =
-      duck.notes && typeof duck.notes === "object"
-        ? { ...duck.notes, skins: duckNoteSkins(duck) }
-        : { skins: [] };
+    const notes = normalizeNotes(duck.notes);
 
     return {
       ...duck,
@@ -287,21 +259,27 @@ async function decorateDucksWithOwnersAndSkins(
             email: owner.email,
           }
         : null,
-      skins: effectiveSkins,
+      skin_equiped: equipped,
+      available_skins: available,
     };
   });
 }
 
-async function getEffectiveSkinsForDuck(
+async function getDuckSkinState(
   duckId: Types.ObjectId | string,
-): Promise<any[]> {
-  const duck = await Duck.findById(duckId).select("_id owner notes").lean();
+): Promise<{ skin_equiped: any; available_skins: any[] }> {
+  const duck = await Duck.findById(duckId)
+    .select("_id owner notes skin_equiped")
+    .lean();
   if (!duck) {
-    return [];
+    return { skin_equiped: null, available_skins: [] };
   }
 
   const [decorated] = await decorateDucksWithOwnersAndSkins([duck]);
-  return decorated?.skins || [];
+  return {
+    skin_equiped: decorated?.skin_equiped ?? null,
+    available_skins: decorated?.available_skins || [],
+  };
 }
 
 export {
@@ -312,5 +290,5 @@ export {
   clearDuckSkins,
   setDuckOwner,
   decorateDucksWithOwnersAndSkins,
-  getEffectiveSkinsForDuck,
+  getDuckSkinState,
 };

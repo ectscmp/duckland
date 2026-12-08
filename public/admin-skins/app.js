@@ -58,7 +58,7 @@ function renderCard(skin) {
   const assigned = el(
     "p",
     "statline",
-    `Assigned users: ${skin.assignedUsers ?? 0}`,
+    `Assigned users: ${skin.assignedUsers ?? 0} | Copies owned: ${skin.assignedCopies ?? 0}`,
   );
 
   const actions = el("div", "actions");

@@ -1,12 +1,20 @@
 import type { Request, Response } from "express";
 import { isValidObjectId, Types } from "mongoose";
 import { Duck } from "../models/duck.js";
-import { Skin } from "../models/skin.js";
 import { User } from "../models/user.js";
 import { getSessionDbUser } from "../middleware/auth.js";
 import {
+  countEquippedBySkin,
+  enforceUserSkinLimits,
+  getUserInventory,
+  getUsersInventories,
+  normalizeNotes,
+  parseInventoryPayload,
+  prepareInventoryEntries,
+} from "../services/skinInventoryService.js";
+import {
   decorateDucksWithOwnersAndSkins,
-  getEffectiveSkinsForDuck,
+  getDuckSkinState,
   syncUserDuckLists,
 } from "../services/userService.js";
 
@@ -15,20 +23,6 @@ const MAX_LIMIT = 100;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function uniqueIds(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return [
-    ...new Set(
-      value
-        .map((entry) => String(entry || "").trim())
-        .filter((entry) => isValidObjectId(entry)),
-    ),
-  ];
 }
 
 async function me(req: Request, res: Response): Promise<void> {
@@ -43,9 +37,13 @@ async function me(req: Request, res: Response): Promise<void> {
   let populated = null;
   if (dbUser) {
     populated = await User.findById(dbUser._id)
-      .populate("skins", "_id slug name description imagePath imageMimeType")
+      .select(
+        "email displayName active_ducks pending_ducks skins",
+      )
       .lean();
   }
+
+  const skins = populated ? await getUserInventory(populated._id) : [];
 
   res.json({
     user: req.session.user,
@@ -58,7 +56,7 @@ async function me(req: Request, res: Response): Promise<void> {
           displayName: populated.displayName,
           active_ducks: populated.active_ducks,
           pending_ducks: populated.pending_ducks,
-          skins: populated.skins,
+          skins,
         }
       : null,
   });
@@ -85,11 +83,7 @@ async function mySkins(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const populated = await User.findById(user._id)
-    .populate("skins", "_id slug name description imagePath imageMimeType")
-    .lean();
-
-  res.status(200).json(populated?.skins || []);
+  res.status(200).json(await getUserInventory(user._id));
 }
 
 async function setMyDuckSkins(
@@ -108,64 +102,97 @@ async function setMyDuckSkins(
     return;
   }
 
-  const duck = await Duck.findOne({ _id: duckId, owner: user._id })
-    .select("_id notes")
+  const ownedDucks = await Duck.find({ owner: user._id })
+    .select("_id notes skin_equiped")
     .lean();
+  const duck = ownedDucks.find((entry) => String(entry._id) === duckId);
   if (!duck) {
     res.status(404).json({ error: "Duck not found." });
     return;
   }
 
+  const rawSkinId = req.body?.skin_id;
   const rawSkins = req.body?.skins;
-  if (!Array.isArray(rawSkins)) {
-    res.status(400).json({ error: "skins must be an array of skin ids." });
+  let requestedId: string | null = null;
+
+  if (rawSkinId !== undefined) {
+    if (rawSkinId !== null && String(rawSkinId).trim() !== "") {
+      const value = String(rawSkinId).trim();
+      if (!isValidObjectId(value)) {
+        res.status(400).json({ error: "Invalid skin id." });
+        return;
+      }
+      requestedId = value;
+    }
+  } else if (Array.isArray(rawSkins)) {
+    if (rawSkins.length > 1) {
+      res.status(400).json({ error: "A duck can only wear one skin at a time." });
+      return;
+    }
+
+    if (rawSkins.length === 1) {
+      const value = String(rawSkins[0] ?? "").trim();
+      if (!isValidObjectId(value)) {
+        res.status(400).json({ error: "Invalid skin id." });
+        return;
+      }
+      requestedId = value;
+    }
+  } else {
+    res.status(400).json({
+      error: "skin_id is required. Use null to remove the duck's skin.",
+    });
     return;
   }
 
-  const requested = uniqueIds(rawSkins);
-  if (requested.length !== rawSkins.length) {
-    res.status(400).json({ error: "One or more skin ids are invalid." });
-    return;
-  }
+  const inventory = await getUserInventory(user._id);
+  const inventoryById = new Map(
+    inventory.map((skin) => [String(skin.skin_id), skin]),
+  );
 
-  const available = new Set((user.skins || []).map((id) => String(id)));
-  if (requested.some((id) => !available.has(id))) {
+  if (requestedId && !inventoryById.has(requestedId)) {
     res.status(403).json({ error: "That skin is not assigned to you." });
     return;
   }
 
-  const skinDocs =
-    requested.length === 0
-      ? []
-      : await Skin.find({ _id: { $in: requested } })
-          .select("_id name")
-          .lean();
-  const skinsById = new Map(
-    skinDocs.map((skin) => [String(skin._id), skin]),
-  );
+  const usedElsewhere = countEquippedBySkin(ownedDucks, duckId);
 
-  if (skinDocs.length !== requested.length) {
-    res.status(400).json({ error: "One or more skins do not exist." });
-    return;
+  if (requestedId) {
+    const skin = inventoryById.get(requestedId)!;
+    const used = usedElsewhere.get(requestedId) ?? 0;
+
+    if (used + 1 > skin.quantity) {
+      res.status(409).json({
+        error: `${skin.name} is limited to ${skin.quantity} copy/copies and is already equipped on ${used} other duck(s).`,
+      });
+      return;
+    }
   }
 
-  const notes = requested.map((id) => ({
-    skinId: new Types.ObjectId(id),
-    name: skinsById.get(id)!.name,
-  }));
+  const equipped = requestedId
+    ? {
+        skin_id: new Types.ObjectId(requestedId),
+        name: inventoryById.get(requestedId)!.name,
+      }
+    : null;
 
-  const existingNotes =
-    duck.notes && typeof duck.notes === "object" ? duck.notes : {};
+  const existingNotes = normalizeNotes(duck.notes);
 
   await Duck.updateOne(
     { _id: duckId },
-    { $set: { notes: { ...existingNotes, skins: notes } } },
+    {
+      $set: {
+        skin_equiped: equipped,
+        notes: existingNotes,
+      },
+    },
   );
 
+  const state = await getDuckSkinState(duckId);
   res.status(200).json({
     duckId,
-    notes: { skins: notes },
-    skins: await getEffectiveSkinsForDuck(duckId),
+    ...state,
+    notes: existingNotes,
   });
 }
 
@@ -199,11 +226,18 @@ async function listUsers(req: Request, res: Response): Promise<void> {
             .sort({ displayName: 1, _id: 1 })
             .skip((safePage - 1) * limit)
             .limit(limit)
-            .populate("skins", "_id slug name description imagePath")
             .lean();
 
+    const inventories = await getUsersInventories(
+      users.map((user) => user._id),
+    );
+    const data = users.map((user) => ({
+      ...user,
+      skins: inventories.get(String(user._id)) ?? [],
+    }));
+
     res.status(200).json({
-      data: users,
+      data,
       page: safePage,
       limit,
       total,
@@ -238,9 +272,7 @@ async function getUser(req: Request, res: Response): Promise<void> {
   const ownerId = new Types.ObjectId(id);
 
   try {
-    const user = await User.findById(id)
-      .populate("skins", "_id slug name description imagePath")
-      .lean();
+    const user = await User.findById(id).lean();
     if (!user) {
       res.status(404).json({ error: "User not found." });
       return;
@@ -251,7 +283,10 @@ async function getUser(req: Request, res: Response): Promise<void> {
       .lean();
 
     res.status(200).json({
-      user,
+      user: {
+        ...user,
+        skins: await getUserInventory(id),
+      },
       ducks: await decorateDucksWithOwnersAndSkins(ducks),
     });
   } catch (error) {
@@ -267,14 +302,9 @@ async function updateUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  if (!Array.isArray(req.body?.skins)) {
-    res.status(400).json({ error: "skins must be an array." });
-    return;
-  }
-
-  const requested = uniqueIds(req.body.skins);
-  if (requested.length !== req.body.skins.length) {
-    res.status(400).json({ error: "One or more skin ids are invalid." });
+  const parsed = parseInventoryPayload(req.body?.skins);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
     return;
   }
 
@@ -285,53 +315,22 @@ async function updateUser(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    if (requested.length > 0) {
-      const found = await Skin.countDocuments({ _id: { $in: requested } });
-      if (found !== requested.length) {
-        res.status(400).json({ error: "One or more skins do not exist." });
-        return;
-      }
+    const prepared = await prepareInventoryEntries(parsed.entries);
+    if (prepared.missing.length > 0) {
+      res.status(400).json({ error: "One or more skins do not exist." });
+      return;
     }
 
-    const allowed = new Set(requested);
-    user.skins = requested as any;
+    user.skins = prepared.entries as never;
     await user.save();
 
-    const ownedDucks = await Duck.find({ owner: id })
-      .select("_id notes")
-      .lean();
-    const updates = [];
+    await enforceUserSkinLimits(id);
 
-    for (const duck of ownedDucks) {
-      const current = Array.isArray(duck.notes?.skins)
-        ? duck.notes.skins
-        : [];
-      const kept = current.filter((note: any) =>
-        allowed.has(String(note?.skinId ?? note?._id ?? note)),
-      );
-      if (kept.length !== current.length) {
-        const existingNotes =
-          duck.notes && typeof duck.notes === "object" ? duck.notes : {};
-        updates.push({
-          updateOne: {
-            filter: { _id: duck._id },
-            update: {
-              $set: { notes: { ...existingNotes, skins: kept } },
-            },
-          },
-        });
-      }
-    }
-
-    if (updates.length > 0) {
-      await Duck.bulkWrite(updates);
-    }
-
-    const populated = await User.findById(id)
-      .populate("skins", "_id slug name description imagePath")
-      .lean();
-
-    res.status(200).json(populated);
+    const fresh = await User.findById(id).lean();
+    res.status(200).json({
+      ...fresh,
+      skins: await getUserInventory(id),
+    });
   } catch (error) {
     console.error("Error updating user:", error);
     res.status(400).json({ error: "Could not update user." });
@@ -381,7 +380,8 @@ async function deleteUser(req: Request, res: Response): Promise<void> {
           {
             $set: {
               owner: new Types.ObjectId(reassignTo),
-              notes: { skins: [] },
+              skin_equiped: null,
+              notes: {},
             },
           },
         );

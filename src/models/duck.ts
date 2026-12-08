@@ -3,7 +3,7 @@ import type {
   duckInfo,
   duckNotes,
   duckParts,
-  duckSkinNote,
+  duckSkin,
   duckStats,
 } from "../interfaces/duckInfo.js";
 
@@ -33,17 +33,15 @@ const duckStats: Schema<duckStats> = new Schema({
   kindness: { type: Number, required: true, default: 1 },
 });
 
-const duckSkinNote: Schema<duckSkinNote> = new Schema(
-  {
-    skinId: { type: Schema.Types.ObjectId, ref: "Skin", required: true },
-    name: { type: String, required: true, trim: true },
-  },
-  { _id: false },
+const duckNotes: Schema<duckNotes> = new Schema(
+  {},
+  { _id: false, strict: false },
 );
 
-const duckNotes: Schema<duckNotes> = new Schema(
+const duckSkin: Schema<duckSkin> = new Schema(
   {
-    skins: { type: [duckSkinNote], default: [] },
+    skin_id: { type: Schema.Types.ObjectId, ref: "Skin", required: true },
+    name: { type: String, required: true, trim: true },
   },
   { _id: false },
 );
@@ -64,7 +62,8 @@ const duckInfo: Schema<duckInfo> = new Schema({
     index: true,
   },
   stats: { type: duckStats, required: true },
-  notes: { type: duckNotes, default: () => ({ skins: [] }) },
+  skin_equiped: { type: duckSkin, default: null },
+  notes: { type: duckNotes, default: () => ({}) },
 });
 
 export const Duck = model<duckInfo>("Duck", duckInfo);

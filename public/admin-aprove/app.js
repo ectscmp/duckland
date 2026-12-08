@@ -69,7 +69,7 @@ function renderCard(duck) {
     `Owner: ${duck.owner?.displayName || duck.owner?.email || "Unclaimed"}`,
   );
 
-  const skins = Array.isArray(duck.skins) ? duck.skins : [];
+  const skins = duck.skin_equiped ? [duck.skin_equiped] : [];
   const chips = el("div", "chips");
   if (skins.length === 0) {
     chips.append(el("span", "muted", "No skins"));

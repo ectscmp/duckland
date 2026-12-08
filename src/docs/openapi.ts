@@ -76,8 +76,22 @@ const openApiSpec = {
           modelPath: { type: "string" },
           modelType: { type: "string", enum: ["", "glb", "obj"] },
           assignedUsers: { type: "integer", example: 2 },
+          assignedCopies: { type: "integer", example: 3 },
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      UserSkin: {
+        type: "object",
+        required: ["skin_id", "name", "quantity"],
+        properties: {
+          skin_id: { type: "string", example: "67c60fce854914bf18568ecb" },
+          name: { type: "string", example: "Santa Hat" },
+          quantity: { type: "integer", minimum: 1, example: 1 },
+          slug: { type: "string", example: "santa_hat" },
+          description: { type: "string" },
+          imagePath: { type: "string" },
+          imageMimeType: { type: "string" },
         },
       },
       User: {
@@ -99,29 +113,37 @@ const openApiSpec = {
           },
           skins: {
             type: "array",
-            items: { $ref: "#/components/schemas/SkinSummary" },
+            items: { $ref: "#/components/schemas/UserSkin" },
           },
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
         },
       },
-      DuckSkinNote: {
+      DuckSkin: {
         type: "object",
-        required: ["skinId", "name"],
+        required: ["skin_id", "name"],
         properties: {
-          skinId: { type: "string", example: "67c60fce854914bf18568ecb" },
-          name: { type: "string", example: "My Skin" },
+          skin_id: { type: "string", example: "67c60fce854914bf18568ecb" },
+          name: { type: "string", example: "Santa Hat" },
         },
+      },
+      DuckSkinInventory: {
+        allOf: [
+          { $ref: "#/components/schemas/DuckSkin" },
+          {
+            type: "object",
+            required: ["quantity"],
+            properties: {
+              quantity: { type: "integer", minimum: 1, example: 1 },
+            },
+          },
+        ],
       },
       DuckNotes: {
         type: "object",
-        required: ["skins"],
-        properties: {
-          skins: {
-            type: "array",
-            items: { $ref: "#/components/schemas/DuckSkinNote" },
-          },
-        },
+        description:
+          "Reserved for future notes. The legacy notes.skins field is removed.",
+        additionalProperties: true,
       },
       Duck: {
         type: "object",
@@ -135,6 +157,7 @@ const openApiSpec = {
           "date",
           "approved",
           "stats",
+          "skin_equiped",
           "notes",
         ],
         properties: {
@@ -160,14 +183,22 @@ const openApiSpec = {
           },
           approved: { type: "boolean", example: false },
           stats: { $ref: "#/components/schemas/DuckStats" },
-          skins: {
+          skin_equiped: {
+            allOf: [{ $ref: "#/components/schemas/DuckSkin" }],
+            nullable: true,
+            description:
+              "The single skin currently equipped on this duck, or null.",
+          },
+          available_skins: {
             type: "array",
-            items: { $ref: "#/components/schemas/SkinSummary" },
+            items: { $ref: "#/components/schemas/DuckSkinInventory" },
+            description:
+              "Skins owned by this duck's owner, with owned quantities. Derived from the user inventory.",
           },
           notes: {
             allOf: [{ $ref: "#/components/schemas/DuckNotes" }],
             description:
-              "The duck's stored active skins, kept in notes.skins.",
+              "Reserved for future notes. notes.skins no longer exists.",
           },
         },
       },
@@ -225,7 +256,7 @@ const openApiSpec = {
         responses: {
           200: {
             description:
-              "All ducks with owner and active skins stored in notes.skins",
+              "All ducks with owner, equipped skin, and derived available skins",
             content: {
               "application/json": {
                 schema: {
@@ -570,7 +601,7 @@ const openApiSpec = {
         responses: {
           200: {
             description:
-              "Owned ducks with active skins stored in notes.skins",
+              "Owned ducks with equipped skin and derived available skins",
             content: {
               "application/json": {
                 schema: {
@@ -597,12 +628,12 @@ const openApiSpec = {
         summary: "Get skins assigned to the signed-in user",
         responses: {
           200: {
-            description: "Assigned skins",
+            description: "Assigned skin inventory with owned quantities",
             content: {
               "application/json": {
                 schema: {
                   type: "array",
-                  items: { $ref: "#/components/schemas/SkinSummary" },
+                  items: { $ref: "#/components/schemas/UserSkin" },
                 },
               },
             },
@@ -621,7 +652,7 @@ const openApiSpec = {
     "/api/me/ducks/{duckId}/skins": {
       put: {
         tags: ["Me"],
-        summary: "Set the skins applied to one owned duck",
+        summary: "Set the skin equipped on one owned duck",
         parameters: [
           {
             in: "path",
@@ -636,13 +667,13 @@ const openApiSpec = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["skins"],
+                required: ["skin_id"],
                 properties: {
-                  skins: {
-                    type: "array",
-                    items: { type: "string" },
+                  skin_id: {
+                    type: "string",
+                    nullable: true,
                     description:
-                      "Skin ids from the current user's assigned inventory.",
+                      "A skin id from the current user's inventory, or null to remove the duck's skin. A one-item skins array is also accepted for compatibility.",
                   },
                 },
               },
@@ -651,16 +682,20 @@ const openApiSpec = {
         },
         responses: {
           200: {
-            description: "Updated duck skins",
+            description: "Updated duck skin",
             content: {
               "application/json": {
                 schema: {
                   type: "object",
                   properties: {
                     duckId: { type: "string" },
-                    skins: {
+                    skin_equiped: {
+                      allOf: [{ $ref: "#/components/schemas/DuckSkin" }],
+                      nullable: true,
+                    },
+                    available_skins: {
                       type: "array",
-                      items: { $ref: "#/components/schemas/SkinSummary" },
+                      items: { $ref: "#/components/schemas/DuckSkinInventory" },
                     },
                     notes: { $ref: "#/components/schemas/DuckNotes" },
                   },
@@ -834,7 +869,9 @@ const openApiSpec = {
       },
       patch: {
         tags: ["Users"],
-        summary: "Replace a user's assigned skins (admin)",
+        summary: "Replace a user's skin inventory (admin)",
+        description:
+          "Each entry sets how many copies of a skin the user owns. Quantity 0 removes the skin. A plain array of skin ids is also accepted and treated as one copy each.",
         parameters: [
           {
             in: "path",
@@ -851,7 +888,17 @@ const openApiSpec = {
                 type: "object",
                 required: ["skins"],
                 properties: {
-                  skins: { type: "array", items: { type: "string" } },
+                  skins: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["skin_id", "quantity"],
+                      properties: {
+                        skin_id: { type: "string" },
+                        quantity: { type: "integer", minimum: 0 },
+                      },
+                    },
+                  },
                 },
               },
             },

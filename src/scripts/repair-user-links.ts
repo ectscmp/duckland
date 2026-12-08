@@ -1,82 +1,32 @@
 import "dotenv/config";
 import mongoose from "mongoose";
-import type { Types } from "mongoose";
 import attemptDatabaseConnection from "../database/connect.js";
 import { Duck } from "../models/duck.js";
 import { Skin } from "../models/skin.js";
 import { User } from "../models/user.js";
+import {
+  enforceUserSkinLimits,
+  normalizeDuckSkin,
+  normalizeNotes,
+  normalizeUserInventory,
+} from "../services/skinInventoryService.js";
 import { syncUserDuckLists } from "../services/userService.js";
 
 const apply = process.argv.includes("--apply");
 
-interface SkinNote {
-  skinId: Types.ObjectId | string;
-  name: string;
+interface RawUser {
+  _id: mongoose.Types.ObjectId;
+  skins?: unknown;
+  active_ducks?: unknown;
+  pending_ducks?: unknown;
 }
 
-function noteSkinId(note: unknown): string {
-  if (typeof note === "string") {
-    return note;
-  }
-
-  if (!note || typeof note !== "object") {
-    return "";
-  }
-
-  const entry = note as { skinId?: unknown; _id?: unknown };
-  if (entry.skinId != null) {
-    return String(entry.skinId);
-  }
-
-  if (entry._id != null) {
-    return String(entry._id);
-  }
-
-  return "";
-}
-
-function noteSkinName(note: unknown): string | null {
-  if (!note || typeof note !== "object") {
-    return null;
-  }
-
-  const name = (note as { name?: unknown }).name;
-  return typeof name === "string" ? name : null;
-}
-
-function sameNotes(current: unknown[], cleaned: SkinNote[]): boolean {
-  if (current.length !== cleaned.length) {
-    return false;
-  }
-
-  return current.every((entry, index) => {
-    const next = cleaned[index];
-    if (!next) {
-      return false;
-    }
-
-    return (
-      noteSkinName(entry) === next.name &&
-      noteSkinId(entry) === String(next.skinId)
-    );
-  });
-}
-
-function sameIds(current: unknown, expected: string[]): boolean {
-  const currentIds = Array.isArray(current) ? current.map(String) : [];
-  if (currentIds.length !== expected.length) {
-    return false;
-  }
-
-  currentIds.sort();
-  const expectedIds = [...expected].sort();
-  return currentIds.every((id, index) => id === expectedIds[index]);
-}
-
-function existingNotes(notes: unknown): Record<string, unknown> {
-  return notes && typeof notes === "object" && !Array.isArray(notes)
-    ? { ...(notes as Record<string, unknown>) }
-    : {};
+interface RawDuck {
+  _id: mongoose.Types.ObjectId;
+  owner?: unknown;
+  approved?: unknown;
+  notes?: unknown;
+  skin_equiped?: unknown;
 }
 
 async function main(): Promise<void> {
@@ -89,86 +39,72 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `User link repair (${apply ? "apply" : "dry run"}) on database "${mongoose.connection.name}"`,
+    `User/skin repair (${apply ? "apply" : "dry run"}) on database "${mongoose.connection.name}"`,
   );
 
   const skinDocs = await Skin.find().select("_id name").lean();
   const skinsById = new Map(
-    skinDocs.map((skin) => [
-      String(skin._id),
-      { _id: skin._id, name: skin.name },
-    ]),
+    skinDocs.map((skin) => [String(skin._id), skin]),
   );
 
-  const users = await User.find()
-    .select("_id skins active_ducks pending_ducks")
-    .lean();
-  const ducks = await Duck.find()
-    .select("_id owner approved notes")
-    .lean();
+  const rawUsers = (await User.collection
+    .find(
+      {},
+      {
+        projection: {
+          skins: 1,
+          active_ducks: 1,
+          pending_ducks: 1,
+        },
+      },
+    )
+    .toArray()) as unknown as RawUser[];
 
-  const ducksByOwner = new Map<string, typeof ducks>();
-  for (const duck of ducks) {
-    if (!duck.owner) {
-      continue;
-    }
+  const rawDucks = (await Duck.collection
+    .find(
+      {},
+      {
+        projection: {
+          owner: 1,
+          approved: 1,
+          notes: 1,
+          skin_equiped: 1,
+        },
+      },
+    )
+    .toArray()) as unknown as RawDuck[];
 
-    const ownerId = String(duck.owner);
-    const owned = ducksByOwner.get(ownerId);
-    if (owned) {
-      owned.push(duck);
-    } else {
-      ducksByOwner.set(ownerId, [duck]);
-    }
-  }
-
-  const inventories = new Map<string, Set<string>>();
   let usersNeedingRepair = 0;
   let invalidUserInventoryRefs = 0;
 
-  for (const user of users) {
-    const userId = String(user._id);
-    const rawSkins = Array.isArray(user.skins) ? user.skins : [];
-    const validSkins: Types.ObjectId[] = [];
+  for (const user of rawUsers) {
+    const normalized = normalizeUserInventory(user.skins);
+    const next = normalized
+      .filter((entry) => {
+        const exists = skinsById.has(String(entry.skin_id));
+        if (!exists) {
+          invalidUserInventoryRefs += 1;
+        }
+        return exists;
+      })
+      .map((entry) => ({
+        skin_id: entry.skin_id,
+        name: skinsById.get(String(entry.skin_id))!.name,
+        quantity: entry.quantity,
+      }));
 
-    for (const skinId of rawSkins) {
-      const key = String(skinId);
-      if (!skinsById.has(key)) {
-        invalidUserInventoryRefs += 1;
-        continue;
-      }
+    const changed =
+      !Array.isArray(user.skins) ||
+      JSON.stringify(user.skins ?? []) !== JSON.stringify(next);
 
-      validSkins.push(skinId as Types.ObjectId);
-    }
-
-    inventories.set(userId, new Set(validSkins.map(String)));
-
-    const owned = ducksByOwner.get(userId) ?? [];
-    const expectedActive = owned
-      .filter((duck) => duck.approved)
-      .map((duck) => String(duck._id));
-    const expectedPending = owned
-      .filter((duck) => !duck.approved)
-      .map((duck) => String(duck._id));
-
-    const listsChanged =
-      !sameIds(user.active_ducks, expectedActive) ||
-      !sameIds(user.pending_ducks, expectedPending);
-    const inventoryChanged = validSkins.length !== rawSkins.length;
-
-    if (listsChanged || inventoryChanged) {
+    if (changed) {
       usersNeedingRepair += 1;
-    }
-
-    if (apply) {
-      if (inventoryChanged) {
-        await User.updateOne(
+      if (apply) {
+        await User.collection.updateOne(
           { _id: user._id },
-          { $set: { skins: validSkins } },
+          { $set: { skins: next } },
         );
       }
-
-      await syncUserDuckLists(user._id);
     }
   }
 
@@ -176,37 +112,49 @@ async function main(): Promise<void> {
   let missingSkinRefs = 0;
   let unownedDucks = 0;
 
-  for (const duck of ducks) {
-    const ownerId = duck.owner ? String(duck.owner) : "";
-    if (!ownerId) {
+  for (const duck of rawDucks) {
+    if (!duck.owner) {
       unownedDucks += 1;
     }
 
-    const inventory = ownerId
-      ? (inventories.get(ownerId) ?? new Set<string>())
-      : null;
-    const currentSkins = Array.isArray(duck.notes?.skins)
-      ? duck.notes.skins
-      : null;
-    const cleaned: SkinNote[] = [];
+    const current = normalizeDuckSkin(duck.skin_equiped);
+    let next: { skin_id: mongoose.Types.ObjectId; name: string } | null = null;
 
-    for (const entry of currentSkins ?? []) {
-      const skinId = noteSkinId(entry);
-      const skin = skinId ? skinsById.get(skinId) : undefined;
-      if (!skin) {
+    if (current) {
+      const skin = skinsById.get(String(current.skin_id));
+      if (skin) {
+        next = {
+          skin_id: current.skin_id,
+          name: skin.name,
+        };
+      } else {
         missingSkinRefs += 1;
-        continue;
       }
-
-      if (inventory && !inventory.has(skinId)) {
-        continue;
-      }
-
-      cleaned.push({ skinId: skin._id, name: skin.name });
     }
 
+    const notes = duck.notes;
+    const nextNotes = normalizeNotes(notes);
+
+    const rawEquipped = duck.skin_equiped;
+    const wasArray = Array.isArray(rawEquipped);
+    const hasEquippedField = Object.prototype.hasOwnProperty.call(
+      duck,
+      "skin_equiped",
+    );
+    const hasNotesObject = Boolean(
+      notes && typeof notes === "object" && !Array.isArray(notes),
+    );
+    const notesHasSkinsKey =
+      hasNotesObject &&
+      Object.prototype.hasOwnProperty.call(notes, "skins");
+
     const changed =
-      currentSkins === null || !sameNotes(currentSkins, cleaned);
+      !hasEquippedField ||
+      wasArray ||
+      !hasNotesObject ||
+      notesHasSkinsKey ||
+      JSON.stringify(rawEquipped ?? null) !== JSON.stringify(next) ||
+      JSON.stringify(notes ?? {}) !== JSON.stringify(nextNotes);
 
     if (!changed) {
       continue;
@@ -214,25 +162,31 @@ async function main(): Promise<void> {
 
     ducksNeedingRepair += 1;
     if (apply) {
-      await Duck.updateOne(
+      await Duck.collection.updateOne(
         { _id: duck._id },
-        {
-          $set: {
-            notes: { ...existingNotes(duck.notes), skins: cleaned },
-          },
-        },
+        { $set: { skin_equiped: next, notes: nextNotes } },
       );
     }
   }
 
+  let limitRepairs = 0;
+
+  if (apply) {
+    for (const user of rawUsers) {
+      limitRepairs += await enforceUserSkinLimits(user._id);
+      await syncUserDuckLists(user._id);
+    }
+  }
+
   console.log("");
-  console.log(`Users checked:               ${users.length}`);
+  console.log(`Users checked:               ${rawUsers.length}`);
   console.log(`Users needing repair:        ${usersNeedingRepair}`);
-  console.log(`Ducks checked:               ${ducks.length}`);
+  console.log(`Invalid user inventory refs: ${invalidUserInventoryRefs}`);
+  console.log(`Ducks checked:               ${rawDucks.length}`);
   console.log(`Ducks needing repair:        ${ducksNeedingRepair}`);
   console.log(`Missing skin refs:           ${missingSkinRefs}`);
-  console.log(`Invalid user inventory refs: ${invalidUserInventoryRefs}`);
   console.log(`Unowned ducks:               ${unownedDucks}`);
+  console.log(`Duck limit repairs:          ${limitRepairs}`);
   console.log("");
 
   if (!apply) {

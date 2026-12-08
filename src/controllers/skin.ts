@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { isValidObjectId } from "mongoose";
+import { isValidObjectId, Types } from "mongoose";
 import { isValidSkinSlug } from "../constants/skins.js";
 import {
   deleteUploadFile,
@@ -15,19 +15,35 @@ async function list(_req: Request, res: Response): Promise<void> {
       Skin.find().sort({ name: 1 }).lean(),
       User.aggregate([
         { $unwind: "$skins" },
-        { $group: { _id: "$skins", count: { $sum: 1 } } },
+        {
+          $group: {
+            _id: { $ifNull: ["$skins.skin_id", "$skins"] },
+            count: { $sum: 1 },
+            copies: { $sum: { $ifNull: ["$skins.quantity", 1] } },
+          },
+        },
       ]),
     ]);
 
     const countsById = new Map(
-      counts.map((entry) => [String(entry._id), Number(entry.count) || 0]),
+      counts.map((entry) => [
+        String(entry._id),
+        {
+          users: Number(entry.count) || 0,
+          copies: Number(entry.copies) || 0,
+        },
+      ]),
     );
 
     res.status(200).json(
-      skins.map((skin) => ({
-        ...skin,
-        assignedUsers: countsById.get(String(skin._id)) || 0,
-      })),
+      skins.map((skin) => {
+        const stats = countsById.get(String(skin._id));
+        return {
+          ...skin,
+          assignedUsers: stats?.users || 0,
+          assignedCopies: stats?.copies || 0,
+        };
+      }),
     );
   } catch (error) {
     console.error("Error listing skins:", error);
@@ -131,11 +147,17 @@ async function update(req: Request, res: Response): Promise<void> {
     await skin.save();
 
     if (skin.name !== previousName) {
-      await Duck.updateMany(
-        { "notes.skins.skinId": skin._id },
-        { $set: { "notes.skins.$[entry].name": skin.name } },
-        { arrayFilters: [{ "entry.skinId": skin._id }] },
-      );
+      await Promise.all([
+        User.updateMany(
+          { "skins.skin_id": skin._id },
+          { $set: { "skins.$[entry].name": skin.name } },
+          { arrayFilters: [{ "entry.skin_id": skin._id }] },
+        ),
+        Duck.updateMany(
+          { "skin_equiped.skin_id": skin._id },
+          { $set: { "skin_equiped.name": skin.name } },
+        ),
+      ]);
     }
 
     if (oldImagePath && oldImagePath !== skin.imagePath) {
@@ -167,15 +189,22 @@ async function remove(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    await User.updateMany(
-      { skins: id },
-      { $pull: { skins: id } },
-    );
+    const skinObjectId = new Types.ObjectId(id);
 
-    await Duck.updateMany(
-      { "notes.skins.skinId": id },
-      { $pull: { "notes.skins": { skinId: id } } },
-    );
+    await Promise.all([
+      User.updateMany(
+        { "skins.skin_id": skinObjectId },
+        { $pull: { skins: { skin_id: skinObjectId } } },
+      ),
+      User.collection.updateMany(
+        { skins: skinObjectId },
+        { $pull: { skins: skinObjectId } } as never,
+      ),
+      Duck.updateMany(
+        { "skin_equiped.skin_id": skinObjectId },
+        { $set: { skin_equiped: null } },
+      ),
+    ]);
 
     await deleteUploadFile(skin.imagePath);
     await deleteUploadFile(skin.modelPath);

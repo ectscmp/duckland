@@ -25,14 +25,16 @@ function buildNotesUpdate(
   doc: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const notes = doc.notes;
-  if (isPlainObject(notes) && Array.isArray(notes.skins)) {
+  if (
+    isPlainObject(notes) &&
+    !Object.prototype.hasOwnProperty.call(notes, "skins")
+  ) {
     return null;
   }
 
-  return {
-    ...(isPlainObject(notes) ? notes : {}),
-    skins: [],
-  };
+  const next = isPlainObject(notes) ? { ...notes } : {};
+  delete next.skins;
+  return next;
 }
 
 async function main(): Promise<void> {
@@ -60,7 +62,7 @@ async function main(): Promise<void> {
     console.log(`Ducks:    ${total}`);
     console.log(`Mode:     ${dryRun ? "dry run" : "apply"}\n`);
     console.log(
-      "This only initializes notes.skins arrays. It does not migrate legacy user.duck_skins; use the app migration script for that.\n",
+      "This removes the legacy notes.skins field from every duck. It does not migrate legacy user.duck_skins; use the app migration script for that.\n",
     );
 
     let processed = 0;
