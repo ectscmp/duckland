@@ -160,13 +160,17 @@ async function create(
     delete body.assembler;
     delete body.approved;
     delete body.notes;
+    delete body.skin_equiped;
+    delete body.available_skins;
+    delete body.skins;
 
     const duck = await Duck.create({
       ...body,
       assembler: user.displayName,
       owner: user._id,
       approved: false,
-      notes: { skins: [] },
+      skin_equiped: null,
+      notes: {},
     });
 
     await syncUserDuckLists(user._id);
@@ -200,6 +204,9 @@ async function update(
 
     const body: Record<string, any> = { ...req.body };
     delete body.notes;
+    delete body.skin_equiped;
+    delete body.available_skins;
+    delete body.skins;
 
     const ownerProvided = Object.prototype.hasOwnProperty.call(body, "owner");
     const rawOwner = body.owner;

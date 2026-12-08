@@ -117,7 +117,14 @@ function renderTable(users) {
       chips.append(el("span", "muted", "None"));
     } else {
       for (const skin of skins) {
-        chips.append(el("span", "chip", skin.name || skin.slug || "Skin"));
+        const quantity = Number(skin.quantity) || 1;
+        chips.append(
+          el(
+            "span",
+            "chip",
+            `${skin.name || skin.slug || "Skin"} \u00d7${quantity}`,
+          ),
+        );
       }
     }
     skinsCell.append(chips);
@@ -209,28 +216,37 @@ async function openEditor(userId) {
       el(
         "p",
         "muted",
-        "Only checked skins are available to this user on their dashboard.",
+        "Enter how many copies of each skin this user owns. A user cannot equip more copies than this across their ducks.",
       ),
     );
 
-    const assigned = new Set(
-      (user.skins || [])
-        .map((skin) => (typeof skin === "string" ? skin : skin._id))
-        .filter(Boolean)
-        .map(String),
-    );
+    const assigned = new Map();
+    for (const skin of user.skins || []) {
+      if (typeof skin === "string") {
+        assigned.set(String(skin), 1);
+        continue;
+      }
+
+      const skinId = String(skin.skin_id ?? skin._id ?? skin.skinId ?? "");
+      if (skinId) {
+        assigned.set(skinId, Number(skin.quantity) || 1);
+      }
+    }
 
     const list = el("div", "skins-list");
     if (allSkins.length === 0) {
       list.append(el("p", "muted", "No skins exist yet."));
     } else {
       for (const skin of allSkins) {
-        const row = el("label", "skin-row");
+        const skinId = String(skin._id);
+        const row = el("label", "skin-row skin-quantity-row");
         const input = document.createElement("input");
-        input.type = "checkbox";
-        input.value = String(skin._id);
-        input.dataset.skinId = String(skin._id);
-        input.checked = assigned.has(String(skin._id));
+        input.type = "number";
+        input.min = "0";
+        input.step = "1";
+        input.value = String(assigned.get(skinId) || 0);
+        input.dataset.skinId = skinId;
+        input.setAttribute("aria-label", `${skin.name || skin.slug} copies`);
         row.append(input, el("span", "", skin.name || skin.slug));
         list.append(row);
       }
@@ -260,9 +276,31 @@ async function openEditor(userId) {
     const formStatus = el("small", "muted");
 
     saveButton.addEventListener("click", async () => {
-      const skinIds = Array.from(
-        fieldset.querySelectorAll("input[data-skin-id]:checked"),
-      ).map((input) => input.value);
+      const skins = [];
+      let invalid = false;
+
+      for (const input of fieldset.querySelectorAll(
+        "input[data-skin-id]",
+      )) {
+        const quantity = Number(input.value);
+        if (!Number.isFinite(quantity) || quantity < 0 || !Number.isInteger(quantity)) {
+          invalid = true;
+          break;
+        }
+
+        if (quantity > 0) {
+          skins.push({
+            skin_id: input.dataset.skinId,
+            quantity,
+          });
+        }
+      }
+
+      if (invalid) {
+        formStatus.className = "error";
+        formStatus.textContent = "Quantities must be whole numbers of zero or more.";
+        return;
+      }
 
       saveButton.disabled = true;
       formStatus.className = "muted";
@@ -272,7 +310,7 @@ async function openEditor(userId) {
         const response = await fetch(`/api/users/${userId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ skins: skinIds }),
+          body: JSON.stringify({ skins }),
         });
 
         if (!response.ok) {

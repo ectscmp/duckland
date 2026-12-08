@@ -24,6 +24,7 @@
     "start": "node dist/app.js",
     "dev": "node --watch --env-file=.env src/app.ts",
     "migrate:user-skins": "npm run build && node dist/scripts/migrate-user-skins.js",
+    "migrate:skin-inventory": "npm run build && node dist/scripts/migrate-skin-inventory.js",
     "repair:user-links": "npm run build && node dist/scripts/repair-user-links.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },

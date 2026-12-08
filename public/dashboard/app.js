@@ -7,6 +7,7 @@ const assignedSkinsEl = document.getElementById("assigned-skins");
 let thumbnailHandles = [];
 let availableSkins = [];
 let currentDucks = [];
+let cardRefs = [];
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -39,6 +40,29 @@ function formatDate(value) {
   return date.toISOString().slice(0, 10);
 }
 
+function skinIdOf(skin) {
+  if (typeof skin === "string") {
+    return skin;
+  }
+
+  return String(skin?.skin_id ?? skin?._id ?? skin?.skinId ?? "");
+}
+
+function skinNameOf(skin) {
+  return skin?.name || skin?.slug || "Skin";
+}
+
+function inventoryById() {
+  const map = new Map();
+  for (const skin of availableSkins) {
+    const id = skinIdOf(skin);
+    if (id) {
+      map.set(id, skin);
+    }
+  }
+  return map;
+}
+
 function renderAssignedSkins() {
   assignedSkinsEl.replaceChildren();
 
@@ -49,10 +73,40 @@ function renderAssignedSkins() {
     return;
   }
 
-  const label = el("span", "muted", "Available skins:");
-  assignedSkinsEl.append(label);
+  assignedSkinsEl.append(el("span", "muted", "Available skins:"));
   for (const skin of availableSkins) {
-    assignedSkinsEl.append(el("span", "chip", skin.name || skin.slug));
+    const quantity = Number(skin.quantity) || 1;
+    assignedSkinsEl.append(
+      el("span", "chip", `${skinNameOf(skin)} \u00d7${quantity}`),
+    );
+  }
+}
+
+function refreshAvailability() {
+  const inventory = inventoryById();
+  const selectedBySkin = new Map();
+
+  for (const card of cardRefs) {
+    for (const [skinId, radio] of card.radios) {
+      if (radio.checked) {
+        selectedBySkin.set(skinId, (selectedBySkin.get(skinId) ?? 0) + 1);
+      }
+    }
+  }
+
+  for (const card of cardRefs) {
+    for (const [skinId, radio] of card.radios) {
+      const skin = inventory.get(skinId);
+      const quantity = Number(skin?.quantity) || 1;
+      const selected = selectedBySkin.get(skinId) ?? 0;
+
+      radio.disabled = !radio.checked && selected >= quantity;
+
+      const label = card.labels.get(skinId);
+      if (label) {
+        label.textContent = `${skinNameOf(skin)} (${selected}/${quantity} in use)`;
+      }
+    }
   }
 }
 
@@ -81,23 +135,19 @@ function renderCard(duck) {
     `S: ${stats.strength ?? "-"} | H: ${stats.health ?? "-"} | I: ${stats.intelligence ?? "-"} | F: ${stats.focus ?? "-"} | K: ${stats.kindness ?? "-"}`,
   );
 
-  const skinSource = Array.isArray(duck.skins)
-    ? duck.skins
-    : Array.isArray(duck.notes?.skins)
-      ? duck.notes.skins
-      : [];
-
-  const selected = new Set(
-    skinSource
-      .map((skin) =>
-        typeof skin === "string" ? skin : skin._id || skin.skinId,
-      )
-      .filter(Boolean)
-      .map(String),
-  );
+  const inventory = inventoryById();
+  const equippedId = duck.skin_equiped ? skinIdOf(duck.skin_equiped) : "";
+  const selectedId = inventory.has(equippedId) ? equippedId : "";
+  const groupName = `duck-skin-${duck._id}`;
 
   const skinsFieldset = el("fieldset");
-  skinsFieldset.append(el("legend", "", "Skins"));
+  skinsFieldset.append(el("legend", "", "Skin"));
+
+  const cardRef = {
+    duckId: String(duck._id),
+    radios: new Map(),
+    labels: new Map(),
+  };
 
   if (availableSkins.length === 0) {
     skinsFieldset.append(
@@ -105,29 +155,57 @@ function renderCard(duck) {
     );
   } else {
     const list = el("div", "skins-list");
+
+    const noneRow = el("label", "skin-row");
+    const noneInput = document.createElement("input");
+    noneInput.type = "radio";
+    noneInput.name = groupName;
+    noneInput.value = "";
+    noneInput.checked = selectedId === "";
+    noneInput.addEventListener("change", refreshAvailability);
+    noneRow.append(noneInput, el("span", "", "No skin"));
+    list.append(noneRow);
+
     for (const skin of availableSkins) {
+      const skinId = skinIdOf(skin);
+      if (!skinId) {
+        continue;
+      }
+
       const row = el("label", "skin-row");
       const input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = String(skin._id);
-      input.checked = selected.has(String(skin._id));
-      input.dataset.skinId = String(skin._id);
-      row.append(input, el("span", "", skin.name || skin.slug));
+      input.type = "radio";
+      input.name = groupName;
+      input.value = skinId;
+      input.checked = selectedId === skinId;
+      input.dataset.skinId = skinId;
+
+      const label = el("span", "", skinNameOf(skin));
+      input.addEventListener("change", refreshAvailability);
+
+      row.append(input, label);
       list.append(row);
+
+      cardRef.radios.set(skinId, input);
+      cardRef.labels.set(skinId, label);
     }
     skinsFieldset.append(list);
   }
 
-  const saveButton = el("button", "", "Save skins");
+  const saveButton = el("button", "", "Save skin");
   saveButton.type = "button";
   saveButton.disabled = availableSkins.length === 0;
 
   const statusLine = el("small", "muted");
 
   saveButton.addEventListener("click", async () => {
-    const skinIds = Array.from(
-      skinsFieldset.querySelectorAll("input[data-skin-id]:checked"),
-    ).map((input) => input.value);
+    let skinId = null;
+    for (const [id, radio] of cardRef.radios) {
+      if (radio.checked) {
+        skinId = id;
+        break;
+      }
+    }
 
     saveButton.disabled = true;
     statusLine.className = "muted";
@@ -137,11 +215,12 @@ function renderCard(duck) {
       const response = await fetch(`/api/me/ducks/${duck._id}/skins`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skins: skinIds }),
+        body: JSON.stringify({ skin_id: skinId }),
       });
 
       if (!response.ok) {
-        throw new Error("Could not save skins.");
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || "Could not save skin.");
       }
 
       statusLine.className = "ok";
@@ -149,18 +228,31 @@ function renderCard(duck) {
       await loadDucks();
     } catch (error) {
       statusLine.className = "error";
-      statusLine.textContent = "Could not save skins.";
+      statusLine.textContent =
+        error instanceof Error ? error.message : "Could not save skin.";
       saveButton.disabled = false;
     }
   });
 
-  card.append(thumb, title, status, meta, statLine, skinsFieldset, saveButton, statusLine);
+  card.append(
+    thumb,
+    title,
+    status,
+    meta,
+    statLine,
+    skinsFieldset,
+    saveButton,
+    statusLine,
+  );
+
+  cardRefs.push(cardRef);
   return card;
 }
 
 function renderDucks() {
   disposeThumbnails();
   grid.replaceChildren();
+  cardRefs = [];
   renderAssignedSkins();
 
   if (currentDucks.length === 0) {
@@ -173,6 +265,8 @@ function renderDucks() {
   for (const duck of currentDucks) {
     grid.append(renderCard(duck));
   }
+
+  refreshAvailability();
 }
 
 async function loadDucks() {

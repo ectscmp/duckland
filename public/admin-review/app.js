@@ -97,7 +97,7 @@ function disposeThumbnails() {
 }
 
 function duckSkins(duck) {
-  return Array.isArray(duck.skins) ? duck.skins : [];
+  return duck.skin_equiped ? [duck.skin_equiped] : [];
 }
 
 function renderCard(duck) {

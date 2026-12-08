@@ -424,6 +424,11 @@ button:disabled {
   width: auto;
 }
 
+.skin-quantity-row input[type="number"] {
+  width: 4.5rem;
+  text-align: right;
+}
+
 .skin-add {
   display: flex;
   gap: 0.75rem;

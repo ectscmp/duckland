@@ -1,13 +1,15 @@
 import type { Types } from "mongoose";
 
-interface duckSkinNote {
-  skinId: Types.ObjectId;
+interface duckSkin {
+  skin_id: Types.ObjectId;
   name: string;
 }
 
-interface duckNotes {
-  skins: duckSkinNote[];
+interface duckSkinInventory extends duckSkin {
+  quantity: number;
 }
+
+type duckNotes = Record<string, unknown>;
 
 interface duckInfo {
   name: string;
@@ -20,6 +22,8 @@ interface duckInfo {
   approved: boolean;
   owner?: Types.ObjectId;
   stats: duckStats;
+  skin_equiped: duckSkin | null;
+  available_skins?: duckSkinInventory[];
   notes?: duckNotes;
 }
 
@@ -47,5 +51,6 @@ export {
   type duckParts,
   type duckColor,
   type duckNotes,
-  type duckSkinNote,
+  type duckSkin,
+  type duckSkinInventory,
 };

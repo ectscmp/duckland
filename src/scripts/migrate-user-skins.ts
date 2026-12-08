@@ -5,6 +5,7 @@ import attemptDatabaseConnection from "../database/connect.js";
 import { Duck } from "../models/duck.js";
 import { Skin } from "../models/skin.js";
 import { User } from "../models/user.js";
+import { normalizeNotes } from "../services/skinInventoryService.js";
 import { syncUserDuckLists } from "../services/userService.js";
 
 const apply = process.argv.includes("--apply");
@@ -35,22 +36,6 @@ function isSkinNote(value: unknown): value is SkinNote {
   return entry.skinId != null && typeof entry.name === "string";
 }
 
-function sameNotes(current: unknown[], merged: SkinNote[]): boolean {
-  if (current.length !== merged.length) {
-    return false;
-  }
-
-  return current.every((entry, index) => {
-    const next = merged[index];
-    return (
-      isSkinNote(entry) &&
-      next !== undefined &&
-      String(entry.skinId) === String(next.skinId) &&
-      entry.name === next.name
-    );
-  });
-}
-
 async function main(): Promise<void> {
   await attemptDatabaseConnection();
 
@@ -72,7 +57,7 @@ async function main(): Promise<void> {
     ]),
   );
 
-  const ducks = await Duck.find().select("_id notes").lean();
+  const ducks = await Duck.find().select("_id notes skin_equiped").lean();
   const mergedSkinsByDuck = new Map<string, SkinNote[]>();
   const seenSkinsByDuck = new Map<string, Set<string>>();
 
@@ -171,11 +156,18 @@ async function main(): Promise<void> {
   for (const duck of ducks) {
     const duckId = String(duck._id);
     const merged = mergedSkinsByDuck.get(duckId) ?? [];
-    const currentSkins = Array.isArray(duck.notes?.skins)
-      ? duck.notes.skins
+    const first = merged[0] ?? null;
+    const nextEquipped = first
+      ? { skin_id: first.skinId, name: first.name }
       : null;
+    const currentEquipped = duck.skin_equiped ?? null;
+    const notesHasSkins =
+      Boolean(duck.notes && typeof duck.notes === "object") &&
+      Object.prototype.hasOwnProperty.call(duck.notes, "skins");
     const needsUpdate =
-      !duck.notes || currentSkins === null || !sameNotes(currentSkins, merged);
+      !duck.notes ||
+      notesHasSkins ||
+      JSON.stringify(currentEquipped) !== JSON.stringify(nextEquipped);
 
     if (!needsUpdate) {
       continue;
@@ -183,14 +175,14 @@ async function main(): Promise<void> {
 
     ducksUpdated += 1;
     if (!dryRun) {
-      const existingNotes =
-        duck.notes && typeof duck.notes === "object" && !Array.isArray(duck.notes)
-          ? duck.notes
-          : {};
-
       await Duck.updateOne(
         { _id: duck._id },
-        { $set: { notes: { ...existingNotes, skins: merged } } },
+        {
+          $set: {
+            skin_equiped: nextEquipped,
+            notes: normalizeNotes(duck.notes),
+          },
+        },
       );
     }
   }

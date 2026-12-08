@@ -1,5 +1,14 @@
 import { model, Schema } from "mongoose";
-import type { userInfo } from "../interfaces/userInfo.js";
+import type { userInfo, userSkin } from "../interfaces/userInfo.js";
+
+const userSkinSchema: Schema<userSkin> = new Schema(
+  {
+    skin_id: { type: Schema.Types.ObjectId, ref: "Skin", required: true },
+    name: { type: String, required: true, trim: true },
+    quantity: { type: Number, required: true, min: 1, default: 1 },
+  },
+  { _id: false },
+);
 
 const userSchema: Schema<userInfo> = new Schema(
   {
@@ -15,7 +24,7 @@ const userSchema: Schema<userInfo> = new Schema(
     accountId: { type: String, default: "" },
     active_ducks: [{ type: Schema.Types.ObjectId, ref: "Duck" }],
     pending_ducks: [{ type: Schema.Types.ObjectId, ref: "Duck" }],
-    skins: [{ type: Schema.Types.ObjectId, ref: "Skin" }],
+    skins: { type: [userSkinSchema], default: [] },
   },
   { timestamps: true },
 );
